@@ -1,4 +1,5 @@
-# Builds the Windows release (installer, portable zip, Linux launcher, checksums) and publishes it as a GitHub
+# Builds the Windows release (installer, portable zip, Linux launcher, the Foundry build's installer and zip,
+# checksums) and publishes it as a GitHub
 # release, tagged v<config/version from project/project.godot>. Start it either way:
 #   - Actions tab > Release > Run workflow (on main): builds that branch and creates the tag and the release;
 #   - or push a matching tag:  git tag v1.0.1 && git push origin v1.0.1
@@ -45,7 +46,7 @@ jobs:
       - name: Install mingw-w64, NSIS and zip
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends g++-mingw-w64-x86-64-posix gcc-mingw-w64-x86-64-posix nsis zip unzip
+          sudo apt-get install -y --no-install-recommends g++-mingw-w64-x86-64-posix gcc-mingw-w64-x86-64-posix binutils-mingw-w64-x86-64 nsis zip unzip
 
       - name: Install Godot and its export templates
         run: |
@@ -68,10 +69,13 @@ jobs:
           sha256sum -c SHA256SUMS
           unzip -l "FlightDeck-$VERSION-win64.zip" | grep -q FlightDeck/FlightDeck.exe
           unzip -l "FlightDeck-$VERSION-win64.zip" | grep -q 'FlightDeck/libflight_deck.windows.template_release.x86_64.dll'
+          unzip -l "FlightDeck-Foundry-$VERSION-win64.zip" | grep -q FlightDeck-Foundry/FlightDeck-Foundry.exe
+          unzip -l "FlightDeck-Foundry-$VERSION-win64.zip" | grep -q FlightDeck-Foundry/assets/models/f4u.glb
 
       - name: Publish the release
         run: |
           sed -e '/^<!--/,/-->/d' -e "s/{VERSION}/$VERSION/g" packaging/release-notes.md > "$RUNNER_TEMP/notes.md"
           # a pushed tag is used as it is; from "Run workflow" the tag is created on the commit that was built
           gh release create "$TAG" --target "$GITHUB_SHA" --title "Flight Deck $VERSION" --notes-file "$RUNNER_TEMP/notes.md" \
-            "dist/FlightDeck-$VERSION-Setup.exe" "dist/FlightDeck-$VERSION-win64.zip" dist/install-linux.sh dist/SHA256SUMS
+            "dist/FlightDeck-$VERSION-Setup.exe" "dist/FlightDeck-$VERSION-win64.zip" dist/install-linux.sh \
+            "dist/FlightDeck-Foundry-$VERSION-Setup.exe" "dist/FlightDeck-Foundry-$VERSION-win64.zip" dist/SHA256SUMS

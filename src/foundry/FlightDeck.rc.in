@@ -1,0 +1,27 @@
+// Windows resources for FlightDeck-Foundry.exe (configured by CMake with the version from project.godot)
+#include <winver.h>
+
+1 ICON "@FD_ICON@"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION @FD_V1@,@FD_V2@,@FD_V3@,0
+PRODUCTVERSION @FD_V1@,@FD_V2@,@FD_V3@,0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "ProductName", "Flight Deck"
+      VALUE "FileDescription", "Flight Deck (Foundry)"
+      VALUE "FileVersion", "@FD_VERSION@"
+      VALUE "ProductVersion", "@FD_VERSION@"
+      VALUE "OriginalFilename", "FlightDeck-Foundry.exe"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

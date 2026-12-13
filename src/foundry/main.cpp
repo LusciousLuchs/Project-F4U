@@ -11,6 +11,7 @@
 #include "CameraRig.hpp"
 #include "HudKit.hpp"
 #include "Audio.hpp"
+#include "Updater.hpp"
 #include "Scene.hpp"
 
 #include "compat/raylib.hpp"
@@ -65,6 +66,7 @@ private:
     Scene scene_;
     FdHud hud_;
     Audio audio_;
+    Updater updater_;
     bool quitting_ = false, fixedCam_ = false, quitAfterShot_ = false;
     V3 fixedEye_{}, fixedAt_{};
     std::string shotPath_;
@@ -233,6 +235,7 @@ void App::menuInput() {
     const bool back = pressed(rl::KEY_ESCAPE) || pressed(rl::KEY_LEFT) || pressed(rl::KEY_BACKSPACE) ||
                       joyPressed(rl::GAMEPAD_BUTTON_RIGHT_FACE_RIGHT) || joyPressed(rl::GAMEPAD_BUTTON_LEFT_FACE_LEFT);
     if (pressed(rl::KEY_F9)) g.hs.help = !g.hs.help;
+    if (pressed(rl::KEY_U)) updater_.install();
     if (pressed(rl::KEY_F11)) rl::ToggleFullscreen();
     const std::vector<int> mine = sideAircraft(g.side);
     switch (g.menuStep) {
@@ -318,6 +321,8 @@ void App::frame(float rawDt) {
         g.cam.up = norm(cross(cross(g.cam.fwd, V3{0, 1, 0}), g.cam.fwd)); g.cam.fovy = 50;
     }
     audio_.update(g.w, g.cam, frameDt, hs.paused || g.mode == Mode::Menu);
+    updater_.poll(frameDt);
+    if (updater_.quitRequested()) quitting_ = true;
 
     const float W = float(rl::GetScreenWidth()), H = float(rl::GetScreenHeight());
     rl::BeginDrawing();
@@ -384,6 +389,7 @@ int App::run(int argc, char** argv) {
     hud_.setGame(&g_);
     hud_.loadFont();
     audio_.init();
+    updater_.setup(&g_, argc, argv, ::DirectoryExists((app + "assets/models").c_str()));
 
     bool okAc = true;
     const Type ac = typeFromKey(acKey.c_str(), &okAc);

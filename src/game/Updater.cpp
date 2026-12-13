@@ -102,7 +102,8 @@ void Updater::onFeed(const PackedByteArray& body) {
     for (int i = 0; i < assets.size(); ++i) {
         const Dictionary as = assets[i];
         const String name = as.get("name", ""), url = as.get("browser_download_url", "");
-        if (name.ends_with("-Setup.exe")) { installerName_ = name; installerUrl_ = url; }
+        // exactly this build's installer: the release also carries the Foundry build's (FlightDeck-Foundry-...)
+        if (name == "FlightDeck-" + latest_ + "-Setup.exe") { installerName_ = name; installerUrl_ = url; }
         if (name == "SHA256SUMS") sumsUrl_ = url;
     }
     // Installing in place needs Windows (Proton and Wine count), an exported build and a folder we can write to.

@@ -14,6 +14,10 @@ curl -fsSL https://github.com/LusciousLuchs/Project-F4U/releases/latest/download
 
 This adds Flight Deck to your applications menu and a `flight-deck` command. It runs the game with umu-launcher if you have it, else a Proton from Steam, else Wine. `flight-deck --uninstall` removes it.
 
+## Foundry engine preview
+
+`FlightDeck-Foundry-{VERSION}-Setup.exe` (or the `-win64.zip`) is the same game on the Foundry engine, the engine it is moving to: every mission, the islands, the ocean and the sound, rendered with Vulkan 1.3. It installs as its own program ("Flight Deck Foundry") next to Flight Deck, and updates itself the same way. Under Proton, add `FlightDeck-Foundry.exe` to Steam as a non-Steam game.
+
 ## Updates
 
 The game updates itself:
@@ -28,6 +32,8 @@ The game updates itself:
 | `FlightDeck-{VERSION}-Setup.exe` | Windows installer (64-bit) |
 | `FlightDeck-{VERSION}-win64.zip` | Portable Windows build; also the one to add to Steam as a non-Steam game |
 | `install-linux.sh` | Linux installer and launcher |
-| `SHA256SUMS` | Checksums of the three files above |
+| `FlightDeck-Foundry-{VERSION}-Setup.exe` | The Foundry engine preview: Windows installer |
+| `FlightDeck-Foundry-{VERSION}-win64.zip` | The Foundry engine preview: portable build |
+| `SHA256SUMS` | Checksums of the files above |
 
 Controls and tips are in `PLAYING.txt`, which comes with the game. Press F9 in flight to show the controls.

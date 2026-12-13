@@ -75,7 +75,8 @@ Project-F4U/
     Hud.*                   instrument panel, gunsight, LSO / deck lights, damage panel, labels, menu, debrief
     Audio.*                 the shared synth into an AudioStreamGenerator
   src/shared/               front-end code with no engine types: game state, menu state, the camera rig, and
-                            Synth.* (procedural engine / propeller / wind / guns / explosions)
+                            Synth.* (procedural engine / propeller / wind / guns / explosions), UpdateKit.* (the
+                            updaters' version compare, release-feed reader, SHA256SUMS and SHA-256)
   src/foundry/              the Foundry front end (in progress): FlightDeck-Foundry.exe
     main.cpp                window, input (keyboard, mouse, XInput gamepad), menu, missions, command line
     Scene.*                 sky dome, sea, the Blender models posed from the sim, clouds, smoke, flak, wakes, tracers
@@ -83,12 +84,15 @@ Project-F4U/
     Land.*                  island terrain, jungle canopy, reef water, trees, revetments, ground units, infantry
     Frame.hpp               sim-to-engine frame conversions
     Audio.*                 the shared synth into a Foundry audio stream (WinMM)
+    Updater.*               the in-game updater over WinHTTP (same flow as the Godot build's)
   blender/build_models.py   builds every aircraft, ship class, vehicle, soldier, building and tree
                             -> blender/models/*.blend + project/assets/models/*.glb
   tools/fd_dump.cpp         writes blender/specs.json (geometry straight from the simulation's airframe data)
   tests/sim_tests.cpp       native tests of the flight and damage model, deck ops, AI and missions
+  tests/shared_tests.cpp    native tests of the shared front-end code (updater helpers, SHA-256, the synth)
   project/                  the Godot project (no scripts)
-  packaging/                Windows release: build_windows.sh, installer.nsi (NSIS), PLAYING.txt, icon
+  packaging/                Windows release: build_windows.sh, installer.nsi (NSIS, both builds), PLAYING.txt
+                            (playing_foundry.py writes the Foundry build's), icon
   thirdparty/godot-cpp      git submodule
   thirdparty/foundry        git submodule: the Foundry engine (Vulkan, Windows), for the port
 ```
@@ -128,9 +132,8 @@ cmake --build build-fd --target FlightDeck-Foundry -j
 --aircraft f4u --view cockpit`), plus `--size 1600x900`, `--frames N` and `--shot file.ppm --shot-frame N`.
 It flies every mission with the menu, HUD, instrument panel, damage panel, effects and gamepad: carriers and ships,
 the islands with their jungle, beaches, reefs, airfields and ground units, and an ocean with drifting ripples, a sun
-glint and turquoise lagoons, and the same procedural sound as the Godot build. Still to come on Foundry: the updater
-and the installer.
-The release is still the Godot build.
+glint and turquoise lagoons, and the same procedural sound as the Godot build. Releases ship it as a preview next to
+the Godot build (`FlightDeck-Foundry-<version>-Setup.exe` and `-win64.zip`), with its own installer and updater.
 
 **Models**: the `.glb` files are committed. To rebuild them after changing the airframe data:
 ```
@@ -153,8 +156,8 @@ release on Linux:
 GODOT=/path/to/Godot_v4.8-stable_linux.x86_64 packaging/build_windows.sh
 ```
 
-You need mingw-w64 (posix threads), NSIS 3 (`makensis`) and the Godot 4.8 Windows export templates. The script
-builds the release DLL, exports `project/export_presets.cfg` ("Windows Desktop", with the pck embedded in the exe)
+You need mingw-w64 (posix threads), NSIS 3 (`makensis`), zip, python3 and the Godot 4.8 Windows export templates
+(and the `thirdparty/foundry` submodule). The script builds the release DLL, exports `project/export_presets.cfg` ("Windows Desktop", with the pck embedded in the exe)
 and writes:
 
 - `dist/FlightDeck-<version>-Setup.exe`: a 64-bit NSIS installer. It installs for the current user (to
@@ -162,7 +165,12 @@ and writes:
   and registers an uninstaller. `/S` installs silently; `/S /UPDATE /PID=<pid> /DIR=<folder>` is how the game updates itself.
 - `dist/FlightDeck-<version>-win64.zip`: the same files as a portable zip.
 - `dist/install-linux.sh`: the Linux installer and launcher (`packaging/install-linux.sh`).
-- `dist/SHA256SUMS`: checksums of the three, which both updaters check before installing anything.
+- `dist/FlightDeck-Foundry-<version>-Setup.exe` and `-win64.zip`: the Foundry build (`FlightDeck-Foundry.exe` and
+  `assets/models`), from the same `installer.nsi` built with `-DFOUNDRY`. It installs as its own program, "Flight
+  Deck Foundry" (`%LOCALAPPDATA%\Programs\Flight Deck Foundry`), next to the Godot build.
+- `dist/SHA256SUMS`: checksums of all of them, which the updaters check before installing anything.
+
+`SKIP_GODOT=1` builds only the Foundry packages (no Godot needed), `SKIP_FOUNDRY=1` only the Godot ones.
 
 To publish a release, bump `config/version` in `project.godot`, commit, and either open the repository's
 **Actions** tab, pick **Release** and press **Run workflow** (on `main`), or push a matching tag:
@@ -192,6 +200,10 @@ curl -fsSL https://github.com/LusciousLuchs/Project-F4U/releases/latest/download
   `/S /UPDATE /PID=<pid> /DIR=<game folder>` and quits. The installer waits for the game's process to end, installs over it (keeping
   only the shortcuts the player already has) and starts the new version. If the game's folder is not writable,
   U opens the release page instead. `--no-update-check` (or `FLIGHTDECK_NO_UPDATE_CHECK=1`) turns the check off.
+- **The Foundry build:** `src/foundry/Updater.cpp` does the same over WinHTTP on a worker thread, for installed
+  copies (those with `assets/models` next to the executable), with `FlightDeck-Foundry-<version>-Setup.exe`. Each
+  updater takes only its own installer from the release. `--update-url URL` and `--update-now` work as in the Godot
+  build.
 - **Linux (`install-linux.sh`):** the launcher checks the latest release before each start (8 s timeout, quiet
   when offline), downloads the portable zip, checks it against `SHA256SUMS`, and swaps the game folder in one
   step. It updates its own copy of the script the same way. It tells the game `--updates-managed-by-launcher`,
@@ -201,7 +213,9 @@ Tested under GE-Proton 10 with software Vulkan (lavapipe) on Xvfb, against a loc
 a 1.0.1 build: the in-game update of an installed copy and of a portable copy in a folder with spaces and
 parentheses (each replaced, relaunched, shortcuts left as the player had them); the installer giving up after 30 s,
 changing nothing, while the game is held open; and the Linux script's install, update, refusal of a download that
-fails its checksum, offline start, `curl | bash` install, uninstall, and starting the game through Proton.
+fails its checksum, offline start, `curl | bash` install, uninstall, and starting the game through Proton. The
+Foundry build's update was tested the same way (Wine, a local 1.0.1 release): an installed copy and a portable copy
+in `C:\Games (test)\Flight Deck F` were each downloaded, checked, replaced and relaunched.
 
 ## Running
 
