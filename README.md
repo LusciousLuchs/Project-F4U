@@ -123,7 +123,7 @@ cmake --build build-fd --target FlightDeck-Foundry -j
 `--models DIR` to point it elsewhere. It takes the same command line as the Godot build (`--mission recovery
 --aircraft f4u --view cockpit`), plus `--size 1600x900`, `--frames N` and `--shot file.ppm --shot-frame N`.
 It flies every carrier mission with the menu, HUD, instrument panel, damage panel, effects and gamepad. Still to come
-on Foundry: islands and ground units, the LSO figure, stores in flight, parachutes, debris, audio and the updater.
+on Foundry: islands and ground units, the ocean shader, audio and the updater.
 The release is still the Godot build.
 
 **Models**: the `.glb` files are committed. To rebuild them after changing the airframe data:

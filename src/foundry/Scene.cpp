@@ -27,6 +27,19 @@ const int kAcNodePart[N_COUNT] = {
     P_GEAR_L, P_GEAR_R, P_HOOK, -1, -1, -1, -1, P_GUNNER, P_FUS_AFT,
     P_WING_IN_L, P_WING_OUT_L, P_WING_IN_R, P_WING_OUT_R, P_FUS_FWD, P_FUS_AFT, P_STAB_L, P_STAB_R, P_FIN, P_ENGINE};
 
+const char* partNodeName(int p) {
+    switch (p) {
+    case P_WING_IN_L: return "WingInL"; case P_WING_OUT_L: return "WingOutL";
+    case P_WING_IN_R: return "WingInR"; case P_WING_OUT_R: return "WingOutR";
+    case P_FUS_AFT: return "FuselageAft"; case P_FUS_FWD: return "Fuselage"; case P_STAB_L: return "StabL"; case P_STAB_R: return "StabR";
+    case P_FIN: return "Fin"; case P_AIL_L: return "AileronL"; case P_AIL_R: return "AileronR";
+    case P_ELEV_L: return "ElevatorL"; case P_ELEV_R: return "ElevatorR"; case P_RUDDER: return "Rudder";
+    case P_GEAR_L: return "GearL"; case P_GEAR_R: return "GearR"; case P_HOOK: return "Hook"; case P_PROP: return "Prop";
+    case P_ENGINE: return "Engine";
+    default: return nullptr;
+    }
+}
+
 const V3 kSunDir = norm(V3{0.42f, 0.74f, -0.52f});   // toward the sun: high, from the north-west quarter
 const Color kFog = rgba(168, 191, 217);
 constexpr float kFogDensity = 0.00005f;               // per metre (exponential)
@@ -485,6 +498,156 @@ void Scene::wakes(const World& w) {
     }
 }
 
+void Scene::dynamicGeometry(const World& w, float time) {
+    // craters on land: scorched earth fading to the rim (translucent, with the wakes)
+    for (const auto& c : w.craters) {
+        if (len(c.pos - O_) > 5000) continue;
+        const int N = 10;
+        const Color in = rgba(40, 33, 26, 225), out = rgba(95, 80, 58, 0);
+        const V3 ctr{c.pos.x, w.groundHeight(c.pos.x, c.pos.z) + 0.35f, c.pos.z};
+        if (ctr.y < 0.2f) continue;
+        for (int k = 0; k < N; ++k) {
+            const float a0 = 2 * kPi * float(k) / N, a1 = 2 * kPi * float(k + 1) / N;
+            V3 e0 = c.pos + V3{std::cos(a0), 0, std::sin(a0)} * (c.r * 1.6f), e1 = c.pos + V3{std::cos(a1), 0, std::sin(a1)} * (c.r * 1.6f);
+            e0.y = w.groundHeight(e0.x, e0.z) + 0.35f; e1.y = w.groundHeight(e1.x, e1.z) + 0.35f;
+            fx_.push_back({{ctr - O_, e0 - O_, e1 - O_}, {fogged(in, len(ctr - O_)), fogged(out, len(e0 - O_)), fogged(out, len(e1 - O_))}});
+        }
+    }
+    // lit: stores in flight, parachutes, the LSO, deck damage
+    auto tri = [&](V3 a, V3 b, V3 c, Color k) { lit_.push_back({{a - O_, b - O_, c - O_}, k}); };
+    auto quad = [&](V3 a, V3 b, V3 c, V3 d, Color k) { tri(a, b, c, k); tri(a, c, d, k); };
+    auto obox = [&](V3 c, V3 h, V3 ax, V3 ay, V3 az, Color k) {
+        V3 p[8];
+        for (int i = 0; i < 8; ++i) p[i] = c + ax * ((i & 1) ? h.x : -h.x) + ay * ((i & 2) ? h.y : -h.y) + az * ((i & 4) ? h.z : -h.z);
+        quad(p[0], p[1], p[3], p[2], k); quad(p[4], p[6], p[7], p[5], k); quad(p[0], p[4], p[5], p[1], k);
+        quad(p[2], p[3], p[7], p[6], k); quad(p[0], p[2], p[6], p[4], k); quad(p[1], p[5], p[7], p[3], k);
+    };
+    auto cyl = [&](V3 a, V3 b, float ra, float rb, int seg, Color k) {
+        const V3 ax = norm(b - a);
+        const V3 t = std::fabs(ax.y) < 0.9f ? V3{0, 1, 0} : V3{1, 0, 0};
+        const V3 u = norm(cross(ax, t)), v = cross(ax, u);
+        for (int i = 0; i < seg; ++i) {
+            const float a0 = 2 * kPi * float(i) / float(seg), a1 = 2 * kPi * float(i + 1) / float(seg);
+            const V3 d0 = u * std::cos(a0) + v * std::sin(a0), d1 = u * std::cos(a1) + v * std::sin(a1);
+            quad(a + d0 * ra, b + d0 * rb, b + d1 * rb, a + d1 * ra, k);
+            tri(a, a + d1 * ra, a + d0 * ra, k); tri(b, b + d0 * rb, b + d1 * rb, k);
+        }
+    };
+    for (const Bomb& b : w.bombs) {
+        if (!b.alive || len(b.pos - O_) > 4000) continue;
+        const V3 dir = norm(b.vel);
+        const float s = std::cbrt(b.kg / 250.0f);
+        cyl(b.pos + dir * (0.9f * s), b.pos - dir * (0.9f * s), 0.18f * s, 0.12f * s, 8, rgba(58, 60, 56));
+    }
+    for (const Torpedo& t : w.torpedoes) {
+        if (t.state != Torpedo::Falling || len(t.pos - O_) > 4000) continue;
+        const V3 dir = norm(t.vel);
+        cyl(t.pos + dir * 2.6f, t.pos - dir * 2.6f, 0.23f, 0.2f, 10, rgba(70, 72, 70));
+    }
+    for (const Chute& c : w.chutes) {
+        if (len(c.pos - O_) > 4000) continue;
+        const V3 p = c.pos;
+        if (c.inWater) {   // a pilot in his yellow life vest, the canopy spread on the water
+            obox(p + V3{0, 0.25f, 0}, {0.15f, 0.2f, 0.15f}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, rgba(230, 200, 40));
+            for (int k = 0; k < 10; ++k) {
+                const float a0 = 2 * kPi * float(k) / 10, a1 = 2 * kPi * float(k + 1) / 10;
+                tri(p + V3{0, 0.06f, 0}, p + V3{std::cos(a0) * 2.5f + 3, 0.06f, std::sin(a0) * 2.5f}, p + V3{std::cos(a1) * 2.5f + 3, 0.06f, std::sin(a1) * 2.5f},
+                    rgba(225, 222, 210));
+            }
+            continue;
+        }
+        const float open = clampf((c.age - 1.5f) / 1.5f, 0, 1);
+        obox(p + V3{0, 0.85f, 0}, {0.2f, 0.85f, 0.2f}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, rgba(110, 100, 70));
+        if (open <= 0) continue;
+        const Color silk = c.side == Nation::USN ? rgba(235, 235, 225) : rgba(215, 210, 190);
+        const Color silkDark(silk.r * 0.92f, silk.g * 0.92f, silk.b * 0.92f);
+        const V3 top = p + V3{0, 8.5f * open, 0};
+        const float R = 3.6f * open;
+        for (int k = 0; k < 12; ++k) {
+            const float a0 = 2 * kPi * float(k) / 12, a1 = 2 * kPi * float(k + 1) / 12;
+            const V3 e0 = top + V3{std::cos(a0) * R, -1.6f, std::sin(a0) * R}, e1 = top + V3{std::cos(a1) * R, -1.6f, std::sin(a1) * R};
+            tri(top + V3{0, 0.6f, 0}, e0, e1, (k & 1) ? silk : silkDark);
+        }
+    }
+    for (size_t si = 0; si < w.ships.size(); ++si) {
+        const Ship& s = w.ships[si];
+        if (!s.carrier || len(s.pos - O_) > 6000) continue;
+        const Quat q = s.rot();
+        const V3 X = q.rotate({1, 0, 0}), Y = q.rotate({0, 1, 0}), Z = q.rotate({0, 0, 1});
+        // bomb holes in the flight deck, planked over little by little by the repair parties
+        for (const DeckHole& h : s.holes) {
+            const V3 c = s.toWorld({h.x, s.deckY + 0.06f, h.z});
+            const float r = h.r * (h.repair < 1 ? 1.0f : 0.8f);
+            const Color k = h.repair < 1 ? rgba(18, 14, 12) : rgba(70, 62, 50);
+            for (int i = 0; i < 12; ++i) {
+                const float a0 = 2 * kPi * float(i) / 12, a1 = 2 * kPi * float(i + 1) / 12;
+                tri(c, c + (X * std::cos(a0) + Z * std::sin(a0)) * r, c + (X * std::cos(a1) + Z * std::sin(a1)) * r, k);
+            }
+        }
+        // the Landing Signal Officer on his platform at the port quarter, facing aft, paddles up
+        if (s.side == Nation::USN && !s.sinking) {
+            float la = 0, ra = 0;
+            const bool mine = int(si) == w.carrier;
+            const Lso sig = mine && w.lso.active ? w.lso.signal : Lso::Roger;
+            const float wave = std::sin(time * 9) * 0.35f;
+            switch (sig) {
+            case Lso::High: case Lso::TooHigh: la = ra = 0.75f; break;
+            case Lso::Low: case Lso::TooLow: la = ra = -0.75f; break;
+            case Lso::Fast: la = ra = -0.5f + wave; break;
+            case Lso::Slow: la = ra = wave * 0.6f; break;
+            case Lso::ComeLeft: la = 0.6f; ra = -0.6f; break;
+            case Lso::ComeRight: la = -0.6f; ra = 0.6f; break;
+            case Lso::Cut: la = -1.2f; ra = 1.0f; break;
+            case Lso::WaveOff: la = ra = 1.3f + wave; break;
+            default: break;
+            }
+            const V3 base = s.toWorld({s.deckAft + 16, s.deckY - 0.2f, -s.deckHalfW - 1.2f});
+            const Color khaki = rgba(200, 190, 140), skin = rgba(200, 160, 120), paddle = rgba(245, 120, 40);
+            obox(base + Y * 0.5f, {0.14f, 0.5f, 0.22f}, X, Y, Z, khaki);
+            obox(base + Y * 1.3f, {0.14f, 0.32f, 0.24f}, X, Y, Z, khaki);
+            obox(base + Y * 1.78f, {0.11f, 0.12f, 0.1f}, X, Y, Z, skin);
+            for (int sd = -1; sd <= 1; sd += 2) {   // facing aft: his right arm is toward port
+                const float ang = sd < 0 ? ra : la;
+                const V3 sh = base + Y * 1.55f + Z * (float(sd) * 0.26f);
+                const V3 dir = Z * (float(sd) * std::cos(ang)) + Y * std::sin(ang);
+                const V3 hand = sh + dir * 0.65f;
+                obox((sh + hand) * 0.5f, {0.05f, 0.05f, 0.33f}, X, norm(cross(dir, X)), dir, khaki);
+                obox(hand + dir * 0.15f, {0.02f, 0.24f, 0.24f}, X, Y, Z, paddle);
+            }
+            obox(base + Y * 1.2f + X * 0.9f, {0.03f, 1.0f, 1.2f}, X, Y, Z, rgba(60, 58, 52));   // the canvas screen behind him
+        }
+    }
+    // an arresting wire paying out behind a trapped aircraft
+    for (const auto& ap : w.aircraft) {
+        const Aircraft& a = *ap;
+        if (a.trappedWire < 0 || a.carrierId < 0 || a.carrierId >= int(w.ships.size())) continue;
+        const Ship& s = w.ships[size_t(a.carrierId)];
+        if (size_t(a.trappedWire) >= s.wires.size() || len(a.pos - O_) > 3000) continue;
+        const float x = s.wires[size_t(a.trappedWire)];
+        const V3 hook = a.toWorld(a.def->hookPoint);
+        const V3 L0 = s.toWorld({x, s.deckY + 0.12f, -s.wireHalfW}), R0 = s.toWorld({x, s.deckY + 0.12f, s.wireHalfW});
+        lines_.push_back({L0 - O_, hook - O_});
+        lines_.push_back({hook - O_, R0 - O_});
+    }
+}
+
+// Debris: a piece of airframe tumbling away, drawn from the aircraft's model (the part and everything hinged to it).
+void Scene::drawDebris(const World& w, int range) {
+    for (const Debris& d : w.debris) {
+        AcModel& v = ac_[int(d.type)];
+        const char* name = partNodeName(d.part);
+        if (!v.m || !name) continue;
+        const float dist = len(d.pos - O_);
+        if (dist > 4000 || rangeOf(dist - 6.0f) != range) continue;
+        const int node = rl::FindModelNode(v.m, name);
+        if (node < 0) continue;
+        rl::ResetNodeTransforms(v.m);
+        const V3 pc = center(aircraftDef(d.type).parts[d.part].box);
+        const unsigned char k = d.burning ? 128 : 255;
+        rl::DrawNodeSubtree(v.m, node, poseMatrix(d.rot, d.pos - d.rot.rotate(pc) - O_), {k, k, k, 255});
+    }
+}
+
 // Soft sprites: a puff is an octagon fading to transparent at the rim, a streak a quad facing the eye, a column a
 // vertical quad that fades towards its top.
 void Scene::drawSprites(int range, const std::vector<Sprite>& list, bool glow) {
@@ -532,7 +695,7 @@ void Scene::draw(const World& w, const CameraState& cam, float time, float scree
     aspect_ = screenH > 0 ? screenW / screenH : 16.0f / 9.0f;
     tanHalf_ = std::tan(cam.fovy * 0.5f * kDeg);
     inCloud_ = 0;
-    alpha_.clear(); glow_.clear(); fx_.clear();
+    alpha_.clear(); glow_.clear(); fx_.clear(); lit_.clear(); lines_.clear();
     const bool cockpit = cam.view == View::Cockpit || cam.view == View::Padlock;
 
     // light: the sun high in the north-west, sky and sea ambient, haze
@@ -547,6 +710,7 @@ void Scene::draw(const World& w, const CameraState& cam, float time, float scree
 
     gatherSprites(w, time);
     wakes(w);
+    dynamicGeometry(w, time);
     std::sort(alpha_.begin(), alpha_.end(), [](const Sprite& a, const Sprite& b) { return a.depth > b.depth; });
 
     // which range each ship and aircraft belongs to (by its nearest point)
@@ -614,6 +778,19 @@ void Scene::draw(const World& w, const CameraState& cam, float time, float scree
             const Aircraft& a = *w.aircraft[i];
             poseAircraft(a, cockpit && int(i) == w.player);
             rl::DrawNodeModel(ac_[int(a.def->type)].m, poseMatrix(a.rot, a.pos - a.rot.rotate(a.cgOffset) - O_), rl::WHITE);
+        }
+        drawDebris(w, range);
+        // opaque per-frame geometry and the wire, by their nearest point
+        auto inRange = [&](const V3* p, int n) {
+            float d = 1e9f;
+            for (int k = 0; k < n; ++k) d = std::min(d, len(p[k]));
+            return rangeOf(d) == range;
+        };
+        for (const LitTri& t : lit_)
+            if (inRange(t.p, 3)) rl::DrawTriangle3D(G(t.p[0]), G(t.p[1]), G(t.p[2]), C(t.c));
+        for (const Line& l : lines_) {
+            const V3 ends[2] = {l.a, l.b};
+            if (inRange(ends, 2)) rl::DrawLine3D(G(l.a), G(l.b), {26, 26, 26, 255});
         }
         // translucent: wakes (with their ship), then smoke and spray, then the glowing bits
         rl::rlDisableDepthMask();

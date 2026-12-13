@@ -43,6 +43,8 @@ private:
     struct ShipModel { foundry::compat::NodeModel* m = nullptr; std::vector<int> wires, turrets; int barrier = -1; };
     struct Sprite { V3 a, b; float depth, width; Color c; uint8_t kind; };   // relative to the eye; 0 puff, 1 streak, 2 column
     struct Tri { V3 p[3]; Color c[3]; };                                     // translucent, unlit, relative to the eye
+    struct LitTri { V3 p[3]; Color c; };                                     // opaque, lit, relative to the eye
+    struct Line { V3 a, b; };
     struct Puff { V3 pos, vel; float age, life, size0, size1; Color c0, c1; bool glow; };
 
     void addPuff(V3 world, float r, Color c, bool glow);
@@ -51,6 +53,8 @@ private:
     void clouds(float time);
     void gatherSprites(const pac::World& w, float time);
     void wakes(const pac::World& w);
+    void dynamicGeometry(const pac::World& w, float time);   // stores in flight, parachutes, the LSO, deck holes, wires
+    void drawDebris(const pac::World& w, int range);
     void poseAircraft(const pac::Aircraft& a, bool fromCockpit);
     void drawSprites(int range, const std::vector<Sprite>& list, bool glow);
 
@@ -62,6 +66,8 @@ private:
     float tanHalf_ = 0.5f, aspect_ = 1.7f, inCloud_ = 0;
     std::vector<Sprite> alpha_, glow_;
     std::vector<Tri> fx_;
+    std::vector<LitTri> lit_;
+    std::vector<Line> lines_;
     std::vector<Puff> puffs_;
     std::vector<float> emitTimer_;
     pac::Rng rng_{99};
