@@ -79,6 +79,8 @@ Project-F4U/
     main.cpp                window, input (keyboard, mouse, XInput gamepad), menu, missions, command line
     Scene.*                 sky dome, sea, the Blender models posed from the sim, clouds, smoke, flak, wakes, tracers
     Hud.cpp  HudKit.*       the Godot HUD's code on Foundry's 2D drawing
+    Land.*                  island terrain, jungle canopy, reef water, trees, revetments, ground units, infantry
+    Frame.hpp               sim-to-engine frame conversions
   blender/build_models.py   builds every aircraft, ship class, vehicle, soldier, building and tree
                             -> blender/models/*.blend + project/assets/models/*.glb
   tools/fd_dump.cpp         writes blender/specs.json (geometry straight from the simulation's airframe data)
@@ -122,8 +124,9 @@ cmake --build build-fd --target FlightDeck-Foundry -j
 `FlightDeck-Foundry.exe` looks for the models in `assets/models` next to it, then in `project/assets/models`; pass
 `--models DIR` to point it elsewhere. It takes the same command line as the Godot build (`--mission recovery
 --aircraft f4u --view cockpit`), plus `--size 1600x900`, `--frames N` and `--shot file.ppm --shot-frame N`.
-It flies every carrier mission with the menu, HUD, instrument panel, damage panel, effects and gamepad. Still to come
-on Foundry: islands and ground units, the ocean shader, audio and the updater.
+It flies every mission with the menu, HUD, instrument panel, damage panel, effects and gamepad: carriers and ships,
+the islands with their jungle, beaches, reefs, airfields and ground units, and an ocean with drifting ripples, a sun
+glint and turquoise lagoons. Still to come on Foundry: audio, the updater and the installer.
 The release is still the Godot build.
 
 **Models**: the `.glb` files are committed. To rebuild them after changing the airframe data:

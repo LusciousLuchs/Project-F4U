@@ -1,5 +1,6 @@
 #include "Scene.hpp"
 
+#include "Frame.hpp"
 #include "compat/raylib.hpp"
 
 #include <algorithm>
@@ -47,22 +48,7 @@ constexpr float kFogDensity = 0.00005f;               // per metre (exponential)
 // Depth ranges: [0, 150) m, [150, 1500) m, [1500, ...) m from the eye, drawn far to near.
 constexpr float kNearEnd = 150.0f, kMidEnd = 1500.0f;
 
-// Sim frame (x north, y up, z east) to the engine's (y up, -z north), as in the Godot front end.
-rl::Vector3 G(V3 v) { return {v.z, v.y, -v.x}; }
-rl::Color C(const Color& c) {
-    auto u = [](float v) { return (unsigned char)(std::clamp(v, 0.0f, 1.0f) * 255.0f + 0.5f); };
-    return {u(c.r), u(c.g), u(c.b), u(c.a)};
-}
-// A body-frame pose (body x forward, y up, z right) at `p` relative to the eye: the Blender models face -Z.
-rl::Matrix poseMatrix(const Quat& q, V3 p) {
-    const rl::Vector3 X = G(q.rotate({0, 0, 1})), Y = G(q.rotate({0, 1, 0})), F = G(q.rotate({1, 0, 0})), T = G(p);
-    rl::Matrix m{};
-    m.m0 = X.x; m.m1 = X.y; m.m2 = X.z;
-    m.m4 = Y.x; m.m5 = Y.y; m.m6 = Y.z;
-    m.m8 = -F.x; m.m9 = -F.y; m.m10 = -F.z;
-    m.m12 = T.x; m.m13 = T.y; m.m14 = T.z; m.m15 = 1;
-    return m;
-}
+rl::Color C(const Color& c) { return toRl(c); }
 Color withA(Color c, float a) { c.a = clampf(a, 0, 1); return c; }
 Color mixc(Color a, Color b, float t) { return a.lerp(b, clampf(t, 0, 1)); }
 // Sprites are unlit, so the haze is applied here (alpha kept).
@@ -115,6 +101,7 @@ bool Scene::load(const std::string& dir, std::string& error) {
         }
         s.barrier = rl::FindModelNode(s.m, "Barrier");
     }
+    land_.loadAssets(dir, missing);
     loaded_ = true;
     if (!missing.empty()) { error = "cannot load:" + missing; return false; }
     return true;
@@ -123,10 +110,11 @@ bool Scene::load(const std::string& dir, std::string& error) {
 void Scene::unload() {
     for (AcModel& a : ac_) { rl::UnloadNodeModel(a.m); a = AcModel{}; }
     for (ShipModel& s : ships_) { rl::UnloadNodeModel(s.m); s = ShipModel{}; }
+    land_.unloadAssets();
     loaded_ = false;
 }
 
-void Scene::clear() { puffs_.clear(); emitTimer_.clear(); }
+void Scene::clear() { puffs_.clear(); emitTimer_.clear(); land_.clear(); }
 
 void Scene::poseAircraft(const Aircraft& a, bool fromCockpit) {
     AcModel& v = ac_[int(a.def->type)];
@@ -708,6 +696,7 @@ void Scene::draw(const World& w, const CameraState& cam, float time, float scree
     if (const Aircraft* pl = w.player >= 0 ? &w.ac(w.player) : nullptr) if (len(pl->pos - O_) < 400) focus = pl->pos;
     rl::SetShadowBounds(G(focus - O_), cockpit ? 60.0f : 110.0f);
 
+    land_.prepare(w, O_);
     gatherSprites(w, time);
     wakes(w);
     dynamicGeometry(w, time);
@@ -754,7 +743,8 @@ void Scene::draw(const World& w, const CameraState& cam, float time, float scree
             rl::rlEnableDepthMask();
         }
         // the sea: one large plane under the eye (each range sees its own slice of it)
-        rl::DrawPlane({0, -O_.y, 0}, {160000, 160000}, {14, 46, 74, 255});
+        rl::DrawWater({0, -O_.y, 0}, 75000.0f, {O_.z, -O_.x}, time, {6, 22, 36, 255});   // waves anchored to the world
+        land_.drawOpaque(w, float(nearPlane), float(farPlane));
         // ships
         for (size_t i = 0; i < w.ships.size(); ++i) {
             if (shipRange[i] != range) continue;
@@ -794,6 +784,7 @@ void Scene::draw(const World& w, const CameraState& cam, float time, float scree
         }
         // translucent: wakes (with their ship), then smoke and spray, then the glowing bits
         rl::rlDisableDepthMask();
+        land_.drawReef(float(nearPlane), float(farPlane), time);
         if (range == 1 || range == 2)
             for (const Tri& t : fx_) {
                 const float d = std::min({dot(t.p[0], fwd_), dot(t.p[1], fwd_), dot(t.p[2], fwd_)});

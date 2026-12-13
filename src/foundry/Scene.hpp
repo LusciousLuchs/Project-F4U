@@ -9,6 +9,7 @@
 // clip planes and a cleared depth buffer, so a deck wire close by and a ship on the horizon both resolve.
 #include "GameState.hpp"
 #include "HudKit.hpp"   // Color, rgba
+#include "Land.hpp"
 
 #include <array>
 #include <string>
@@ -71,6 +72,7 @@ private:
     std::vector<Puff> puffs_;
     std::vector<float> emitTimer_;
     pac::Rng rng_{99};
+    Land land_;
 };
 
 }  // namespace fd

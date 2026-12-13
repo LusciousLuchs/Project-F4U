@@ -94,8 +94,8 @@ void attitude(float cx, float cy, float r, float pitchDeg, float bankDeg, bool t
     }
     H->disc({cx, cy}, r, rgba(70, 130, 200));
     if (poly.size() >= 3) {
-        Vector2 c{0, 0}; for (int i = 0; i < poly.size(); ++i) c += poly[i]; c /= float(poly.size());
-        for (int i = 0; i < poly.size(); ++i) H->triangle(c, poly[i], poly[(i + 1) % poly.size()], rgba(120, 85, 50));
+        Vector2 c{0, 0}; for (size_t i = 0; i < poly.size(); ++i) c += poly[i]; c /= float(poly.size());
+        for (size_t i = 0; i < poly.size(); ++i) H->triangle(c, poly[i], poly[(i + 1) % poly.size()], rgba(120, 85, 50));
     }
     const Vector2 along{std::cos(b), std::sin(b)};
     for (int k = -2; k <= 2; ++k) {
