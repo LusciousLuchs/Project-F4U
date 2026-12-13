@@ -699,45 +699,104 @@ void drawUpdateBanner(const UpdateState& u, float x, float y, float w) {
     }
 }
 
+struct SideText { const char* name; const char* carrier; const char* text; };
+const SideText kSides[2] = {
+    {"United States Navy", "Flies from USS Coral Strait, an Essex-class carrier",
+     "The Corsair and the Dauntless off a fleet carrier with radar, a strong destroyer screen and dense 40 mm and 20 mm "
+     "flak. The Landing Signal Officer brings you aboard with his paddles. Over the islands, the Marines are ashore on "
+     "Kolasa and Matanga field is yours."},
+    {"Imperial Japanese Navy", "Flies from IJN Amagumo, a Shokaku-class carrier",
+     "The Zero and the Kate: light, long-ranged aircraft with little armour and no self-sealing tanks, flown by pilots "
+     "who must bring them home. There is no Landing Signal Officer: you land by lining up the deck lamps. Kolasa field "
+     "is yours, and the Americans are on its beach."},
+};
+
+// What each type is, for the aircraft step (the sim's own loadouts).
+const char* aircraftBlurb(Type t) {
+    switch (t) {
+    case Type::F4U: return "Fighter-bomber. Six .50 calibre machine guns and 2,000 hp, 2,250 hp with water injection. "
+                           "Fast, rugged and hard-hitting, with armour and self-sealing tanks. The long nose hides the deck on "
+                           "the approach: fly a curving approach and keep the LSO in sight.";
+    case Type::SBD: return "Dive bomber, crew of two. A 1,000 lb bomb, two .50s in the nose and twin .30s for the radioman-gunner. "
+                           "Perforated split flaps hold the dive at 70 degrees and about 240 knots. Handling is gentle "
+                           "and the approach is slow: the easiest aircraft to bring aboard.";
+    case Type::A6M: return "Fighter. Two 20 mm cannon in the wings and two 7.7 mm guns in the cowling. Light and agile at low "
+                           "speed, with a superb climb, but stiff in roll above 250 knots, with no armour and no self-sealing "
+                           "tanks: one good burst can set it alight.";
+    default:        return "Torpedo bomber, crew of three. A Type 91 aerial torpedo (drop below 300 feet at about 180 knots) or "
+                           "an 800 kg bomb, and one 7.7 mm gun for the rear gunner; no forward guns. Slow, steady and long-ranged.";
+    }
+}
+
 void drawMenu(const Game& g) {
     H->gradientV(0, 0, SW, SH, rgba(0, 0, 0, 50), rgba(0, 0, 0, 175));
     H->shadowText("FLIGHT DECK", 60, 44, 46, rgba(245, 240, 220));
     H->shadowText("Carrier aviation in the Pacific, 1944", 64, 108, 13, rgba(220, 215, 190));
-    // aircraft
-    float y = 150;
-    H->shadowText("AIRCRAFT", 64, y, 11, kDim);
+    const float pulse = 60 + 30 * std::sin(g.menuTime * 4);
+    // a step's header: bright when it is the step being chosen, dim before it is reached
+    auto header = [&](int step, const char* label, float y) {
+        char b[64]; std::snprintf(b, sizeof b, "%d  %s", step + 1, label);
+        const Color c = step == g.menuStep ? rgba(245, 240, 220) : step < g.menuStep ? kDim : rgba(120, 120, 112);
+        H->shadowText(b, 64, y, 11, c);
+    };
+    // a row: pulsing highlight on the step being chosen, a steady one on a step already chosen
+    auto row = [&](int step, bool sel, const char* text, float y, int size, Color hi, Color selInk) {
+        if (sel && step <= g.menuStep)
+            H->roundRect(50, y - 4, 390, float(size) + 12, 8, step == g.menuStep ? Color(hi.r, hi.g, hi.b, pulse / 255.0f) : Color(hi.r, hi.g, hi.b, 0.16f));
+        const Color ink = step > g.menuStep ? rgba(150, 150, 142) : sel ? selInk : rgba(215, 215, 205);
+        H->shadowText(text, 64, y, size, ink);
+    };
+    float y = 146;
+    header(0, "SIDE", y);
     y += 22;
-    for (int t = 0; t < int(Type::COUNT); ++t) {
+    for (int s = 0; s < 2; ++s) { row(0, s == g.side, kSides[s].name, y, 15, rgba(140, 230, 150), rgba(200, 245, 205)); y += 28; }
+    y += 10;
+    header(1, "AIRCRAFT", y);
+    y += 22;
+    for (int t : sideAircraft(g.side)) {
         const AircraftDef& d = aircraftDef(Type(t));
-        const bool sel = t == g.acSel;
-        char b[96]; std::snprintf(b, sizeof b, "%s  (%s)", d.name, d.nation == Nation::USN ? "USN" : "IJN");
-        if (sel) H->roundRect(50, y - 4, 390, 26, 8, rgba(120, 180, 255, int(60 + 30 * std::sin(g.menuTime * 4))));
-        H->shadowText(b, 64, y, 14, sel ? rgba(190, 225, 255) : rgba(210, 210, 200));
-        y += 30;
+        row(1, t == g.acSel, d.name, y, 15, rgba(120, 180, 255), rgba(190, 225, 255));
+        y += 28;
     }
-    y += 14;
-    H->shadowText("MISSION", 64, y, 11, kDim);
+    y += 10;
+    header(2, "MISSION", y);
     y += 22;
-    const int n = int(MissionType::COUNT);
-    for (int i = 0; i < n; ++i) {
-        const MissionType mt = MissionType(i);
-        const bool sel = i == g.sel;
-        const char* title = mt == MissionType::Sortie ? sortieTitle(Type(g.acSel)) : missionInfo(mt).title;
-        if (sel) H->roundRect(50, y - 5, 390, 32, 8, rgba(255, 200, 90, int(60 + 30 * std::sin(g.menuTime * 4))));
-        H->shadowText(title, 64, y, 19, sel ? rgba(255, 220, 140) : rgba(220, 220, 210));
-        y += 38;
+    for (int i = 0; i < int(MissionType::COUNT); ++i) {
+        row(2, i == g.sel, missionTitle(MissionType(i), Type(g.acSel)).c_str(), y, 14, rgba(255, 200, 90), rgba(255, 220, 140));
+        y += 26;
     }
-    const MissionType mt = MissionType(g.sel);
-    const char* title = mt == MissionType::Sortie ? sortieTitle(Type(g.acSel)) : missionInfo(mt).title;
-    const char* brief = mt == MissionType::Sortie ? sortieBriefing(Type(g.acSel)) : missionInfo(mt).briefing;
+
+    // the panel on the right describes what is being chosen
     const float bx = 490, by = 170, bw = SW - bx - 50;
     H->roundRect(bx - 16, by - 16, bw + 32, 300, 10, rgba(0, 0, 0, 150));
-    H->shadowText(title, bx, by, 22, rgba(255, 220, 140));
     const AircraftDef& d = aircraftDef(Type(g.acSel));
-    char b[160]; std::snprintf(b, sizeof b, "%s  -  %s, %s", d.name, d.engine.name, d.nation == Nation::USN ? "off USS Coral Strait" : "off IJN Amagumo");
-    H->shadowText(b, bx, by + 34, 11, rgba(190, 210, 230));
-    wrapText(brief, bx, by + 62, bw, 12, rgba(230, 230, 220), 20);
-    H->shadowText("Up/Down mission   Left/Right aircraft   Enter fly   A fly on autopilot   F9 controls   Esc quit", 60, SH - 40, 12, rgba(200, 200, 190));
+    const SideText& st = kSides[g.side];
+    char b[200];
+    if (g.menuStep == 0) {
+        H->shadowText(st.name, bx, by, 22, rgba(200, 245, 205));
+        H->shadowText(st.carrier, bx, by + 34, 11, rgba(190, 210, 230));
+        wrapText(st.text, bx, by + 62, bw, 12, rgba(230, 230, 220), 20);
+        std::string fly = "Aircraft: ";
+        const std::vector<int> l = sideAircraft(g.side);
+        for (size_t k = 0; k < l.size(); ++k) fly += std::string(k ? ", " : "") + aircraftDef(Type(l[k])).name;
+        H->shadowText(fly.c_str(), bx, by + 250, 11, rgba(190, 210, 230));
+    } else if (g.menuStep == 1) {
+        H->shadowText(d.name, bx, by, 22, rgba(190, 225, 255));
+        std::snprintf(b, sizeof b, "%s  -  %s", d.engine.name, st.carrier);
+        H->shadowText(b, bx, by + 34, 11, rgba(190, 210, 230));
+        wrapText(aircraftBlurb(Type(g.acSel)), bx, by + 62, bw, 12, rgba(230, 230, 220), 20);
+    } else {
+        const MissionType mt = MissionType(g.sel);
+        H->shadowText(missionTitle(mt, Type(g.acSel)).c_str(), bx, by, 22, rgba(255, 220, 140));
+        std::snprintf(b, sizeof b, "%s  -  %s, %s", d.name, d.engine.name, g.side == 0 ? "off USS Coral Strait" : "off IJN Amagumo");
+        H->shadowText(b, bx, by + 34, 11, rgba(190, 210, 230));
+        wrapText(missionBriefing(mt, Type(g.acSel)).c_str(), bx, by + 62, bw, 12, rgba(230, 230, 220), 20);
+    }
+    const char* keys[3] = {
+        "Up/Down choose a side   Enter next   F9 controls   Esc quit",
+        "Up/Down choose an aircraft   Enter next   Esc back   F9 controls",
+        "Up/Down choose a mission   Enter fly   A fly on autopilot   Esc back   F9 controls"};
+    H->shadowText(keys[std::clamp(g.menuStep, 0, 2)], 60, SH - 40, 12, rgba(200, 200, 190));
     H->shadowText("Vought F4U-1D  /  Douglas SBD-5  /  Mitsubishi A6M5  /  Nakajima B5N2", SW - 520, SH - 64, 11, rgba(170, 170, 160));
     drawUpdateBanner(g.upd, bx - 16, 70, bw + 32);
 }

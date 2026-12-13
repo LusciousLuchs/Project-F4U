@@ -96,13 +96,15 @@ void FlightDeck::_ready() {
     Game& g = *g_;
     const PackedStringArray args = OS::get_singleton()->get_cmdline_user_args();
     String missionKey, acKey = "f4u", viewArg;
+    bool acGiven = false;
+    int menuStep = -1;
     bool autopilot = false, damage = false, help = false;
     float warp = 0; int otherIdx = -1, timeScale = 1;
     for (int i = 0; i < args.size(); ++i) {
         const String a = args[i];
         const bool hasNext = i + 1 < args.size();
         if (a == "--mission" && hasNext) missionKey = args[++i];
-        else if (a == "--aircraft" && hasNext) acKey = args[++i];
+        else if (a == "--aircraft" && hasNext) { acKey = args[++i]; acGiven = true; }
         else if (a == "--view" && hasNext) viewArg = args[++i];
         else if (a == "--other" && hasNext) otherIdx = int(args[++i].to_int());
         else if (a == "--warp" && hasNext) warp = float(args[++i].to_float());
@@ -115,6 +117,7 @@ void FlightDeck::_ready() {
             const PackedFloat64Array f = args[++i].split_floats(",");
             if (f.size() == 6) { fixedCam_ = true; fixedEye_ = {float(f[0]), float(f[1]), float(f[2])}; fixedAt_ = {float(f[3]), float(f[4]), float(f[5])}; }
         }
+        else if (a == "--menu-step" && hasNext) menuStep = int(args[++i].to_int());
         else if (a == "--autopilot") autopilot = true;
         else if (a == "--damage") damage = true;
         else if (a == "--help-overlay") help = true;
@@ -122,13 +125,16 @@ void FlightDeck::_ready() {
     bool okAc = true;
     const Type ac = typeFromKey(acKey.utf8().get_data(), &okAc);
     g.acSel = okAc ? int(ac) : 0;
+    g.side = aircraftDef(Type(g.acSel)).nation == Nation::USN ? 0 : 1;
+    if (okAc && acGiven) g.menuStep = 2;   // an aircraft named on the command line: straight to the missions
+    if (menuStep >= 0) g.menuStep = std::min(menuStep, 2);
     attract();
     updater_ = memnew(Updater);
     add_child(updater_);
     updater_->setup(g_.get(), args);
     if (!missionKey.is_empty()) {
         for (int t = 0; t < int(MissionType::COUNT); ++t)
-            if (missionKey == missionInfo(MissionType(t)).key) { g.sel = t; start(MissionType(t), Type(g.acSel), autopilot); }
+            if (missionKey == missionInfo(MissionType(t)).key) { g.sel = t; g.menuStep = 2; start(MissionType(t), Type(g.acSel), autopilot); }
         if (g.mode != Mode::Flying) UtilityFunctions::push_warning("Flight Deck: unknown mission ", missionKey);
         if (!viewArg.is_empty()) g.cam.view = viewFromName(viewArg);
         if (otherIdx >= 0) g.cam.otherIdx = otherIdx;
@@ -285,6 +291,51 @@ void FlightDeck::playerInput(float dt) {
     c.fire = held(KEY_SPACE) || lmb || (pad && in->get_joy_axis(0, JOY_AXIS_TRIGGER_RIGHT) > 0.5f);
 }
 
+// The menu: pick a side, then one of that side's aircraft, then a mission. Up/Down chooses, Enter (or Right)
+// goes on, Esc (or Left, Backspace) goes back; Esc on the first step quits.
+void FlightDeck::menuInput() {
+    Game& g = *g_;
+    const bool up = pressed(KEY_UP) || pressed(KEY_W) || joyPressed(JOY_BUTTON_DPAD_UP);
+    const bool down = pressed(KEY_DOWN) || pressed(KEY_S) || joyPressed(JOY_BUTTON_DPAD_DOWN);
+    const bool next = pressed(KEY_ENTER) || pressed(KEY_KP_ENTER) || pressed(KEY_RIGHT) || pressed(KEY_D) ||
+                      joyPressed(JOY_BUTTON_A) || joyPressed(JOY_BUTTON_DPAD_RIGHT);
+    const bool back = pressed(KEY_ESCAPE) || pressed(KEY_LEFT) || pressed(KEY_BACKSPACE) ||
+                      joyPressed(JOY_BUTTON_B) || joyPressed(JOY_BUTTON_DPAD_LEFT);
+    if (pressed(KEY_F9)) g.hs.help = !g.hs.help;
+    if (pressed(KEY_U)) updater_->install();
+    const std::vector<int> mine = sideAircraft(g.side);
+    switch (g.menuStep) {
+    case 0:
+        if (up || down) {
+            g.side = 1 - g.side;
+            const std::vector<int> l = sideAircraft(g.side);
+            if (!l.empty()) g.acSel = l.front();
+        }
+        if (next) g.menuStep = 1;
+        else if (pressed(KEY_ESCAPE) || joyPressed(JOY_BUTTON_B)) quitting_ = true;
+        break;
+    case 1: {
+        int i = 0;
+        for (size_t k = 0; k < mine.size(); ++k) if (mine[k] == g.acSel) i = int(k);
+        const int n = int(mine.size());
+        if (down) g.acSel = mine[size_t((i + 1) % n)];
+        if (up) g.acSel = mine[size_t((i + n - 1) % n)];
+        if (next) g.menuStep = 2;
+        else if (back) g.menuStep = 0;
+        break;
+    }
+    default: {
+        const int n = int(MissionType::COUNT);
+        if (down) g.sel = (g.sel + 1) % n;
+        if (up) g.sel = (g.sel + n - 1) % n;
+        if (pressed(KEY_ENTER) || pressed(KEY_KP_ENTER) || joyPressed(JOY_BUTTON_A)) start(MissionType(g.sel), Type(g.acSel), false);
+        else if (pressed(KEY_A) || joyPressed(JOY_BUTTON_Y)) start(MissionType(g.sel), Type(g.acSel), true);
+        else if (back) g.menuStep = 1;
+        break;
+    }
+    }
+}
+
 void FlightDeck::saveShot(const String& path) {
     Ref<Image> img = get_viewport()->get_texture()->get_image();
     if (img.is_valid()) { img->save_png(path); UtilityFunctions::print("Flight Deck: saved ", path); }
@@ -301,16 +352,8 @@ void FlightDeck::_process(double delta) {
 
     if (g.mode == Mode::Menu) {
         g.menuTime += frameDt;
-        const int n = int(MissionType::COUNT), na = int(Type::COUNT);
-        if (pressed(KEY_DOWN) || pressed(KEY_S)) g.sel = (g.sel + 1) % n;
-        if (pressed(KEY_UP) || pressed(KEY_W)) g.sel = (g.sel + n - 1) % n;
-        if (pressed(KEY_RIGHT) || pressed(KEY_D)) g.acSel = (g.acSel + 1) % na;
-        if (pressed(KEY_LEFT)) g.acSel = (g.acSel + na - 1) % na;
-        if (pressed(KEY_F9)) hs.help = !hs.help;
-        if (pressed(KEY_U)) updater_->install();
-        if (pressed(KEY_ENTER) || pressed(KEY_KP_ENTER) || joyPressed(JOY_BUTTON_A)) start(MissionType(g.sel), Type(g.acSel), false);
-        else if (pressed(KEY_A)) start(MissionType(g.sel), Type(g.acSel), true);
-        else if (pressed(KEY_ESCAPE)) { get_tree()->quit(); return; }
+        menuInput();
+        if (g.mode == Mode::Menu && quitting_) { get_tree()->quit(); return; }
         if (g.mode == Mode::Menu) {
             g.w.update(frameDt); updateMission(g.w, g.m, frameDt);
             if (g.m.over || g.m.time > 200) attract();

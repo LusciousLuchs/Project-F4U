@@ -2,6 +2,7 @@
 // Game state shared by the main node, the HUD and the scene.
 #include "Common.hpp"
 #include <string>
+#include <vector>
 
 namespace fd {
 
@@ -33,8 +34,11 @@ struct Game {
     CameraState cam;
     HudState hs;
     Mode mode = Mode::Menu;
+    // The menu is three steps: 0 side (US Navy or Japanese Navy), 1 that side's aircraft, 2 the mission.
+    int menuStep = 0;
+    int side = 0;                      // 0 USN, 1 IJN
     int sel = 0;                       // mission on the menu
-    int acSel = 0;                     // aircraft on the menu
+    int acSel = 0;                     // aircraft on the menu (a pac::Type; always one of the chosen side's)
     pac::MissionType current = pac::MissionType::DeckLaunch;
     pac::Type currentAc = pac::Type::F4U;
     uint64_t seed = 1;
@@ -45,5 +49,13 @@ struct Game {
     bool joystick = false;
     UpdateState upd;
 };
+
+// The aircraft types of a side (0 USN, 1 IJN), in menu order.
+inline std::vector<int> sideAircraft(int side) {
+    std::vector<int> v;
+    for (int t = 0; t < int(pac::Type::COUNT); ++t)
+        if ((pac::aircraftDef(pac::Type(t)).nation == pac::Nation::USN ? 0 : 1) == side) v.push_back(t);
+    return v;
+}
 
 }  // namespace fd

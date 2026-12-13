@@ -206,6 +206,11 @@ VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json xvfb-run -a godot --path p
 
 ## Controls
 
+The menu has three steps: pick a **side** (United States Navy or Imperial Japanese Navy), then one of that side's
+**aircraft**, then a **mission**. Up/Down (or the D-pad) chooses, Enter (or Right, gamepad A) goes on, Esc (or Left,
+Backspace, gamepad B) goes back; on the mission, Enter flies it and `A` (gamepad Y) watches the autopilot fly it.
+`--aircraft` on the command line picks the side and aircraft and opens the menu at the missions.
+
 | | |
 |---|---|
 | Stick | `W`/`S` or Up/Down pitch, `A`/`D` or Left/Right roll, `Q`/`E` rudder, `M` mouse stick (middle button recentres), gamepad left stick + right stick X |
