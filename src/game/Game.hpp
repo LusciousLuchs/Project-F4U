@@ -17,6 +17,16 @@ struct HudState {
     float gMax = 1, gMin = 1;
 };
 
+// What the updater has found, for the menu's banner (written by Updater, drawn by the HUD).
+struct UpdateState {
+    enum class Phase : uint8_t { Off, Checking, UpToDate, Available, Downloading, Installing, Failed };
+    Phase phase = Phase::Off;
+    std::string current, latest, note;  // versions; note: why it failed
+    float progress = -1;                // 0..1 while downloading, -1 when the size is unknown
+    bool canInstall = false;            // U installs it here (otherwise U opens the release page)
+    bool managed = false;               // the Linux launcher installs updates before it starts the game
+};
+
 struct Game {
     pac::World w;
     pac::Mission m;
@@ -33,6 +43,7 @@ struct Game {
     float menuTime = 0, time = 0;
     int attractCount = 0;
     bool joystick = false;
+    UpdateState upd;
 };
 
 }  // namespace fd

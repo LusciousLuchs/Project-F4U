@@ -6,10 +6,12 @@
 //   --mission launch|qual|recovery|damaged|sortie|free   --aircraft f4u|sbd|a6m|b5n   --autopilot
 //   --view cockpit|chase|orbit|padlock|tower|flyby|other  --other N  --warp SECONDS  --seed N  --damage
 //   --timescale N  --help-overlay  --shot PATH --shot-frame N (save a PNG of frame N)
+//   --no-update-check  --update-url URL  --update-now  --updates-managed-by-launcher   (see Updater.hpp)
 #include "Audio.hpp"
 #include "Game.hpp"
 #include "Hud.hpp"
 #include "Scene.hpp"
+#include "Updater.hpp"
 
 #include <godot_cpp/classes/input_event.hpp>
 #include <godot_cpp/classes/node3d.hpp>
@@ -46,6 +48,7 @@ private:
     Scene scene_;
     Audio audio_;
     FdHud* hud_ = nullptr;
+    Updater* updater_ = nullptr;
     PointerState ptr_;
     std::set<int> pressed_, joyPressed_;
     int frame_ = 0, shotFrame_ = -1;

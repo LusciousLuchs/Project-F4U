@@ -664,6 +664,41 @@ void drawHud(const Game& g) {
     }
 }
 
+// The updater's news, above the briefing panel; the version is always shown bottom right.
+void drawUpdateBanner(const UpdateState& u, float x, float y, float w) {
+    using P = UpdateState::Phase;
+    char ver[64]; std::snprintf(ver, sizeof ver, "Version %s", u.current.c_str());
+    H->shadowText(ver, SW - 520, SH - 40, 11, rgba(170, 170, 160));
+    if (u.phase == P::Off || u.phase == P::Checking || u.phase == P::UpToDate) return;
+    char l1[160], l2[160];
+    Color c1 = rgba(140, 230, 150);
+    l2[0] = 0;
+    switch (u.phase) {
+    case P::Available:
+        std::snprintf(l1, sizeof l1, "Version %s is available", u.latest.c_str());
+        std::snprintf(l2, sizeof l2, "%s", u.managed ? "It installs the next time you start Flight Deck."
+                                         : u.canInstall ? "Press U to download and install it; Flight Deck restarts when it is done."
+                                                        : "Press U to open the download page.");
+        break;
+    case P::Downloading: std::snprintf(l1, sizeof l1, "Downloading version %s", u.latest.c_str()); break;
+    case P::Installing: std::snprintf(l1, sizeof l1, "Installing version %s: Flight Deck will restart", u.latest.c_str()); break;
+    default:
+        c1 = kAmber;
+        std::snprintf(l1, sizeof l1, "The update failed: %s", u.note.c_str());
+        std::snprintf(l2, sizeof l2, "Press U to try again.");
+        break;
+    }
+    H->roundRect(x, y, w, 62, 10, rgba(0, 0, 0, 150));
+    H->shadowText(l1, x + 16, y + 10, 15, c1);
+    if (u.phase == P::Downloading || u.phase == P::Installing) {
+        const float bw = w - 32, p = u.progress < 0 ? 0.0f : std::min(u.progress, 1.0f);
+        H->rect(x + 16, y + 40, bw, 8, rgba(255, 255, 255, 40));
+        H->rect(x + 16, y + 40, bw * p, 8, c1);
+    } else {
+        H->shadowText(l2, x + 16, y + 36, 12, rgba(220, 220, 210));
+    }
+}
+
 void drawMenu(const Game& g) {
     H->gradientV(0, 0, SW, SH, rgba(0, 0, 0, 50), rgba(0, 0, 0, 175));
     H->shadowText("FLIGHT DECK", 60, 44, 46, rgba(245, 240, 220));
@@ -704,6 +739,7 @@ void drawMenu(const Game& g) {
     wrapText(brief, bx, by + 62, bw, 12, rgba(230, 230, 220), 20);
     H->shadowText("Up/Down mission   Left/Right aircraft   Enter fly   A fly on autopilot   F9 controls   Esc quit", 60, SH - 40, 12, rgba(200, 200, 190));
     H->shadowText("Vought F4U-1D  /  Douglas SBD-5  /  Mitsubishi A6M5  /  Nakajima B5N2", SW - 520, SH - 64, 11, rgba(170, 170, 160));
+    drawUpdateBanner(g.upd, bx - 16, 70, bw + 32);
 }
 
 void drawDebrief(const Game& g) {

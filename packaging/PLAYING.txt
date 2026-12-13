@@ -29,13 +29,23 @@ GRAPHICS
       --rendering-driver vulkan
   On a very old GPU without either, try:  --rendering-method gl_compatibility
 
+UPDATES
+  At start the game asks GitHub whether a newer version is out (it sends nothing but the request). If there is
+  one, the menu says so: press U and it downloads the new installer, checks its SHA-256 checksum, installs it
+  over this copy and restarts. To turn the check off, add  -- --no-update-check  to the shortcut's target.
+
 LINUX / STEAM DECK (PROTON)
-  The Windows build runs under Proton. Either:
+  The game is a Windows build that runs under Proton or Wine. The easy way is the Linux installer from the
+  release page (bash install-linux.sh), or in one line:
+      curl -fsSL https://github.com/LusciousLuchs/Project-F4U/releases/latest/download/install-linux.sh | bash
+  It installs the game in ~/.local/share/flight-deck, adds "Flight Deck" to your applications menu and a
+  flight-deck command, and updates the game (after checking its checksum) each time you start it. It runs the
+  game with umu-launcher if you have it, else with a Proton from Steam, else with Wine.
+      flight-deck --update       update now          flight-deck --uninstall    remove it
+  Or by hand with Steam:
     - unzip the portable build anywhere, then in Steam: Games > Add a Non-Steam Game > FlightDeck.exe, open its
       Properties > Compatibility, tick "Force the use of a specific Steam Play compatibility tool" and pick
-      Proton (Proton 9 or newer, or GE-Proton); or
-    - add the installer (FlightDeck-Setup.exe) to Steam the same way, run it once to install into the Proton
-      prefix, then point the shortcut's target at the installed FlightDeck.exe.
+      Proton (Proton 9 or newer, or GE-Proton). The game then updates itself like on Windows.
   Under Proton/Wine the game detects Wine and renders with Vulkan directly (D3D12 would only be translated to
   Vulkan anyway). To force D3D12 through vkd3d-proton, add the launch option  --rendering-driver d3d12
   Saves and settings live in the Proton prefix under AppData\Roaming\Godot\app_userdata\Flight Deck.

@@ -123,6 +123,9 @@ void FlightDeck::_ready() {
     const Type ac = typeFromKey(acKey.utf8().get_data(), &okAc);
     g.acSel = okAc ? int(ac) : 0;
     attract();
+    updater_ = memnew(Updater);
+    add_child(updater_);
+    updater_->setup(g_.get(), args);
     if (!missionKey.is_empty()) {
         for (int t = 0; t < int(MissionType::COUNT); ++t)
             if (missionKey == missionInfo(MissionType(t)).key) { g.sel = t; start(MissionType(t), Type(g.acSel), autopilot); }
@@ -304,6 +307,7 @@ void FlightDeck::_process(double delta) {
         if (pressed(KEY_RIGHT) || pressed(KEY_D)) g.acSel = (g.acSel + 1) % na;
         if (pressed(KEY_LEFT)) g.acSel = (g.acSel + na - 1) % na;
         if (pressed(KEY_F9)) hs.help = !hs.help;
+        if (pressed(KEY_U)) updater_->install();
         if (pressed(KEY_ENTER) || pressed(KEY_KP_ENTER) || joyPressed(JOY_BUTTON_A)) start(MissionType(g.sel), Type(g.acSel), false);
         else if (pressed(KEY_A)) start(MissionType(g.sel), Type(g.acSel), true);
         else if (pressed(KEY_ESCAPE)) { get_tree()->quit(); return; }

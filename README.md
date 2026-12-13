@@ -118,8 +118,9 @@ The script names every moving part and every part that can be shot away. The gam
 
 ## Release: Windows only, and Linux through Proton
 
-Only a Windows build is shipped. Linux and Steam Deck players run it through Proton (see
-`packaging/PLAYING.txt`, which is installed with the game). To build the release on Linux:
+Only a Windows build is shipped. Linux and Steam Deck players run it through Proton or Wine, most easily with
+`install-linux.sh` from the release (see `packaging/PLAYING.txt`, which is installed with the game). To build the
+release on Linux:
 
 ```
 GODOT=/path/to/Godot_v4.8-stable_linux.x86_64 packaging/build_windows.sh
@@ -129,15 +130,43 @@ You need mingw-w64 (posix threads), NSIS 3 (`makensis`) and the Godot 4.8 Window
 builds the release DLL, exports `project/export_presets.cfg` ("Windows Desktop", with the pck embedded in the exe)
 and writes:
 
-- `dist/FlightDeck-<version>-Setup.exe`: a 64-bit NSIS installer. It installs to Program Files, adds Start menu
-  and optional desktop shortcuts, and registers an uninstaller. Use `/S` for a silent install.
+- `dist/FlightDeck-<version>-Setup.exe`: a 64-bit NSIS installer. It installs for the current user (to
+  `%LOCALAPPDATA%\Programs\Flight Deck`, no administrator prompt), adds Start menu and optional desktop shortcuts,
+  and registers an uninstaller. `/S` installs silently; `/S /UPDATE /PID=<pid> /DIR=<folder>` is how the game updates itself.
 - `dist/FlightDeck-<version>-win64.zip`: the same files as a portable zip.
+- `dist/install-linux.sh`: the Linux installer and launcher (`packaging/install-linux.sh`).
+- `dist/SHA256SUMS`: checksums of the three, which both updaters check before installing anything.
+
+To publish a release, bump `config/version` in `project.godot`, build, and attach those four files to a GitHub
+release tagged `v<version>` (for example `v1.0.1`). Installed copies find it through GitHub's "latest release".
 
 The version comes from `config/version` in `project.godot`. The icon is rendered from the Corsair model by
 `packaging/make_icon.py` (see the comment at the top of that file).
 
-These were tested under GE-Proton 10 with software Vulkan (lavapipe) on Xvfb: the silent install and uninstall,
-the installed exe, and the portable exe, each flying the deck launch and combat sortie missions.
+On Linux the one-line install is:
+
+```
+curl -fsSL https://github.com/LusciousLuchs/Project-F4U/releases/latest/download/install-linux.sh | bash
+```
+
+### Updates
+
+- **Windows (and the zip under Proton):** `src/game/Updater.cpp` asks the GitHub API for the latest release a
+  moment after start (exported builds only). If its tag is newer than `config/version`, the menu shows a banner.
+  U downloads `SHA256SUMS` and the release's installer, checks the installer's SHA-256, starts it with
+  `/S /UPDATE /PID=<pid> /DIR=<game folder>` and quits. The installer waits for the game's process to end, installs over it (keeping
+  only the shortcuts the player already has) and starts the new version. If the game's folder is not writable,
+  U opens the release page instead. `--no-update-check` (or `FLIGHTDECK_NO_UPDATE_CHECK=1`) turns the check off.
+- **Linux (`install-linux.sh`):** the launcher checks the latest release before each start (8 s timeout, quiet
+  when offline), downloads the portable zip, checks it against `SHA256SUMS`, and swaps the game folder in one
+  step. It updates its own copy of the script the same way. It tells the game `--updates-managed-by-launcher`,
+  so the in-game banner only says that the update installs at the next start.
+
+Tested under GE-Proton 10 with software Vulkan (lavapipe) on Xvfb, against a local copy of the release URLs serving
+a 1.0.1 build: the in-game update of an installed copy and of a portable copy in a folder with spaces and
+parentheses (each replaced, relaunched, shortcuts left as the player had them); the installer giving up after 30 s,
+changing nothing, while the game is held open; and the Linux script's install, update, refusal of a download that
+fails its checksum, offline start, `curl | bash` install, uninstall, and starting the game through Proton.
 
 ## Running
 
