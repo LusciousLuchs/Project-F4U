@@ -137,7 +137,8 @@ and writes:
 - `dist/install-linux.sh`: the Linux installer and launcher (`packaging/install-linux.sh`).
 - `dist/SHA256SUMS`: checksums of the three, which both updaters check before installing anything.
 
-To publish a release, bump `config/version` in `project.godot`, commit, and push a matching tag:
+To publish a release, bump `config/version` in `project.godot`, commit, and either open the repository's
+**Actions** tab, pick **Release** and press **Run workflow** (on `main`), or push a matching tag:
 
 ```
 git tag v1.0.1 && git push origin v1.0.1
