@@ -1,18 +1,34 @@
-# Flight Deck: Pacific carrier flight sim on Godot 4.8 (C++ GDExtension, no GDScript).
+# Flight Deck: Pacific carrier flight sim. Two front ends share the simulation:
+#   - Godot 4.8 (C++ GDExtension, no GDScript): the release build today
+#   - Foundry (Vulkan, Windows; runs on Linux under Proton): the port in progress, src/foundry
 #
 #   Linux:    cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j
 #   Windows:  cmake -B build-win -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64.cmake -DCMAKE_BUILD_TYPE=Release && cmake --build build-win -j
 #             (or open this folder in Visual Studio / CLion with MSVC)
+#   Foundry only (Windows / MinGW, needs the thirdparty/foundry submodule):
+#             cmake -B build-fd -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64.cmake -DCMAKE_BUILD_TYPE=Release -DFD_GODOT=OFF
+#             cmake --build build-fd -j --target FlightDeck-Foundry
 #
 # The extension library is written to project/bin/, where project/flight_deck.gdextension expects it.
 cmake_minimum_required(VERSION 3.17)
 project(flight_deck LANGUAGES C CXX)
 
-set(GODOTCPP_API_VERSION "4.8" CACHE STRING "Godot API the extension is built against")
-if(NOT GODOTCPP_TARGET)
-    set(GODOTCPP_TARGET "template_debug" CACHE STRING "template_debug | template_release | editor")
+option(FD_GODOT "Build the Godot front end (GDExtension)" ON)
+set(FD_FOUNDRY_DIR "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/foundry" CACHE PATH "Foundry engine source (the submodule)")
+if(WIN32 AND EXISTS "${FD_FOUNDRY_DIR}/CMakeLists.txt")
+    set(FD_FOUNDRY_DEFAULT ON)
+else()
+    set(FD_FOUNDRY_DEFAULT OFF)
 endif()
-add_subdirectory(thirdparty/godot-cpp EXCLUDE_FROM_ALL)
+option(FD_FOUNDRY "Build the Foundry front end (Windows)" ${FD_FOUNDRY_DEFAULT})
+
+if(FD_GODOT)
+    set(GODOTCPP_API_VERSION "4.8" CACHE STRING "Godot API the extension is built against")
+    if(NOT GODOTCPP_TARGET)
+        set(GODOTCPP_TARGET "template_debug" CACHE STRING "template_debug | template_release | editor")
+    endif()
+    add_subdirectory(thirdparty/godot-cpp EXCLUDE_FROM_ALL)
+endif()
 
 # ---- the simulation: plain C++20, no Godot dependency (flight model, damage model, ships, AI, missions) ----
 file(GLOB SIM_SOURCES CONFIGURE_DEPENDS src/sim/*.cpp)
@@ -32,19 +48,36 @@ target_include_directories(fd_shared PUBLIC src/shared)
 target_link_libraries(fd_shared PUBLIC fd_sim)
 set_target_properties(fd_shared PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON POSITION_INDEPENDENT_CODE ON)
 
-# ---- the GDExtension: Godot front end (scene, models, camera, HUD, input, effects) ----
-file(GLOB GAME_SOURCES CONFIGURE_DEPENDS src/game/*.cpp src/game/*.hpp)
-add_library(flight_deck SHARED ${GAME_SOURCES})
-target_link_libraries(flight_deck PRIVATE godot-cpp fd_shared)
-get_target_property(GODOTCPP_SUFFIX godot-cpp GODOTCPP_SUFFIX)
-set(FD_BIN_DIR "${CMAKE_CURRENT_SOURCE_DIR}/project/bin/")
-set_target_properties(flight_deck PROPERTIES
-    CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF
-    CXX_VISIBILITY_PRESET hidden POSITION_INDEPENDENT_CODE ON
-    LIBRARY_OUTPUT_DIRECTORY "$<1:${FD_BIN_DIR}>" RUNTIME_OUTPUT_DIRECTORY "$<1:${FD_BIN_DIR}>"
-    PREFIX "lib" OUTPUT_NAME "flight_deck${GODOTCPP_SUFFIX}")
-if(MINGW)
-    target_link_options(flight_deck PRIVATE -static -static-libgcc -static-libstdc++)
+if(FD_GODOT)
+    # ---- the GDExtension: Godot front end (scene, models, camera, HUD, input, effects) ----
+    file(GLOB GAME_SOURCES CONFIGURE_DEPENDS src/game/*.cpp src/game/*.hpp)
+    add_library(flight_deck SHARED ${GAME_SOURCES})
+    target_link_libraries(flight_deck PRIVATE godot-cpp fd_shared)
+    get_target_property(GODOTCPP_SUFFIX godot-cpp GODOTCPP_SUFFIX)
+    set(FD_BIN_DIR "${CMAKE_CURRENT_SOURCE_DIR}/project/bin/")
+    set_target_properties(flight_deck PROPERTIES
+        CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF
+        CXX_VISIBILITY_PRESET hidden POSITION_INDEPENDENT_CODE ON
+        LIBRARY_OUTPUT_DIRECTORY "$<1:${FD_BIN_DIR}>" RUNTIME_OUTPUT_DIRECTORY "$<1:${FD_BIN_DIR}>"
+        PREFIX "lib" OUTPUT_NAME "flight_deck${GODOTCPP_SUFFIX}")
+    if(MINGW)
+        target_link_options(flight_deck PRIVATE -static -static-libgcc -static-libstdc++)
+    endif()
+endif()
+
+# ---- the Foundry front end: FlightDeck-Foundry.exe ----
+if(FD_FOUNDRY)
+    set(FOUNDRY_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+    add_subdirectory("${FD_FOUNDRY_DIR}" foundry EXCLUDE_FROM_ALL)
+    file(GLOB FOUNDRY_FE_SOURCES CONFIGURE_DEPENDS src/foundry/*.cpp)
+    add_executable(FlightDeck-Foundry ${FOUNDRY_FE_SOURCES})
+    target_link_libraries(FlightDeck-Foundry PRIVATE fd_shared foundry_compat)
+    set_target_properties(FlightDeck-Foundry PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+    option(FD_FOUNDRY_CONSOLE "Keep a console window (stdout) for the Foundry build" OFF)
+    if(MINGW)
+        target_link_options(FlightDeck-Foundry PRIVATE -static -static-libgcc -static-libstdc++
+                            $<IF:$<BOOL:${FD_FOUNDRY_CONSOLE}>,-mconsole,-mwindows>)
+    endif()
 endif()
 
 # ---- native tests for the simulation ----

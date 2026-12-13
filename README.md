@@ -74,6 +74,11 @@ Project-F4U/
     Camera.*                cockpit, chase, orbit, padlock, tower/LSO, fly-by, other-aircraft views
     Hud.*                   instrument panel, gunsight, LSO / deck lights, damage panel, labels, menu, debrief
     Audio.*                 procedural engine / wind / guns / explosions into an AudioStreamGenerator
+  src/shared/               front-end code with no engine types: game state, menu state, the camera rig
+  src/foundry/              the Foundry front end (in progress): FlightDeck-Foundry.exe
+    main.cpp                window, input (keyboard, mouse, XInput gamepad), menu, missions, command line
+    Scene.*                 sky dome, sea, the Blender models posed from the sim, clouds, smoke, flak, wakes, tracers
+    Hud.cpp  HudKit.*       the Godot HUD's code on Foundry's 2D drawing
   blender/build_models.py   builds every aircraft, ship class, vehicle, soldier, building and tree
                             -> blender/models/*.blend + project/assets/models/*.glb
   tools/fd_dump.cpp         writes blender/specs.json (geometry straight from the simulation's airframe data)
@@ -81,6 +86,7 @@ Project-F4U/
   project/                  the Godot project (no scripts)
   packaging/                Windows release: build_windows.sh, installer.nsi (NSIS), PLAYING.txt, icon
   thirdparty/godot-cpp      git submodule
+  thirdparty/foundry        git submodule: the Foundry engine (Vulkan, Windows), for the port
 ```
 
 ## Building
@@ -104,6 +110,21 @@ cmake --build build-win --target flight_deck -j
 Both ways produce `project/bin/libflight_deck.windows.template_debug.x86_64.dll`.
 
 For an exported release build, configure with `-DGODOTCPP_TARGET=template_release`.
+
+**Foundry build (in progress)**: the game is being moved to the [Foundry engine](https://github.com/LusciousLuchs/Foundry-Engine).
+The Foundry front end shares the simulation, the camera rig and the HUD code with the Godot one. It is Windows only
+(Vulkan 1.3), cross-compiled with mingw-w64, and runs on Linux under Proton:
+```
+git submodule update --init thirdparty/foundry
+cmake -B build-fd -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64.cmake -DCMAKE_BUILD_TYPE=Release -DFD_GODOT=OFF
+cmake --build build-fd --target FlightDeck-Foundry -j
+```
+`FlightDeck-Foundry.exe` looks for the models in `assets/models` next to it, then in `project/assets/models`; pass
+`--models DIR` to point it elsewhere. It takes the same command line as the Godot build (`--mission recovery
+--aircraft f4u --view cockpit`), plus `--size 1600x900`, `--frames N` and `--shot file.ppm --shot-frame N`.
+It flies every carrier mission with the menu, HUD, instrument panel, damage panel, effects and gamepad. Still to come
+on Foundry: islands and ground units, the LSO figure, stores in flight, parachutes, debris, audio and the updater.
+The release is still the Godot build.
 
 **Models**: the `.glb` files are committed. To rebuild them after changing the airframe data:
 ```

@@ -15,7 +15,7 @@ VERSION=${VERSION:-$(sed -n 's/^config\/version="\(.*\)"/\1/p' project/project.g
 JOBS=${JOBS:-$(nproc)}
 
 echo "== extension (Windows, release)"
-cmake -B build-win-rel -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64.cmake -DCMAKE_BUILD_TYPE=Release -DGODOTCPP_TARGET=template_release >/dev/null
+cmake -B build-win-rel -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64.cmake -DCMAKE_BUILD_TYPE=Release -DGODOTCPP_TARGET=template_release -DFD_FOUNDRY=OFF >/dev/null
 cmake --build build-win-rel --target flight_deck -j"$JOBS"
 
 echo "== export"
