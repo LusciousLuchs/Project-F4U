@@ -1,0 +1,78 @@
+# Builds the Windows release (installer, portable zip, Linux launcher, checksums) and publishes it as a GitHub
+# release. Run it by pushing a tag that matches config/version in project/project.godot:
+#     git tag v1.0.1 && git push origin v1.0.1
+# or from the Actions tab (Run workflow) with an existing tag. Installed copies of the game find the new release
+# through GitHub's "latest release" and offer to update.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to build and publish, e.g. v1.0.1"
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      GODOT_VERSION: "4.8"
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+          submodules: recursive
+
+      - name: Check that the tag matches config/version
+        run: |
+          v=$(sed -n 's/^config\/version="\(.*\)"/\1/p' project/project.godot)
+          if [ "v$v" != "$TAG" ]; then
+            echo "::error::the tag is $TAG but project/project.godot says config/version=\"$v\""
+            exit 1
+          fi
+          echo "VERSION=$v" >> "$GITHUB_ENV"
+
+      - name: Install mingw-w64, NSIS and zip
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++-mingw-w64-x86-64-posix gcc-mingw-w64-x86-64-posix nsis zip unzip
+
+      - name: Install Godot and its export templates
+        run: |
+          base="https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable"
+          curl -fsSL -o "$RUNNER_TEMP/godot.zip" "$base/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
+          curl -fsSL -o "$RUNNER_TEMP/templates.tpz" "$base/Godot_v${GODOT_VERSION}-stable_export_templates.tpz"
+          unzip -q "$RUNNER_TEMP/godot.zip" -d "$RUNNER_TEMP/godot"
+          unzip -q "$RUNNER_TEMP/templates.tpz" -d "$RUNNER_TEMP/tpl"
+          dest="$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable"
+          mkdir -p "$dest"
+          mv "$RUNNER_TEMP"/tpl/templates/* "$dest/"
+          echo "GODOT=$RUNNER_TEMP/godot/Godot_v${GODOT_VERSION}-stable_linux.x86_64" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: packaging/build_windows.sh
+
+      - name: Check the build
+        run: |
+          cd dist
+          sha256sum -c SHA256SUMS
+          unzip -l "FlightDeck-$VERSION-win64.zip" | grep -q FlightDeck/FlightDeck.exe
+          unzip -l "FlightDeck-$VERSION-win64.zip" | grep -q 'FlightDeck/libflight_deck.windows.template_release.x86_64.dll'
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sed -e '/^<!--/,/-->/d' -e "s/{VERSION}/$VERSION/g" packaging/release-notes.md > "$RUNNER_TEMP/notes.md"
+          gh release create "$TAG" --verify-tag --title "Flight Deck $VERSION" --notes-file "$RUNNER_TEMP/notes.md" \
+            "dist/FlightDeck-$VERSION-Setup.exe" "dist/FlightDeck-$VERSION-win64.zip" dist/install-linux.sh dist/SHA256SUMS

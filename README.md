@@ -137,8 +137,15 @@ and writes:
 - `dist/install-linux.sh`: the Linux installer and launcher (`packaging/install-linux.sh`).
 - `dist/SHA256SUMS`: checksums of the three, which both updaters check before installing anything.
 
-To publish a release, bump `config/version` in `project.godot`, build, and attach those four files to a GitHub
-release tagged `v<version>` (for example `v1.0.1`). Installed copies find it through GitHub's "latest release".
+To publish a release, bump `config/version` in `project.godot`, commit, and push a matching tag:
+
+```
+git tag v1.0.1 && git push origin v1.0.1
+```
+
+`.github/workflows/release.yml` then builds the four files above on GitHub Actions (same script, Godot 4.8 and its
+export templates from the Godot releases) and publishes them as the release, with `packaging/release-notes.md` as
+its notes. Installed copies find it through GitHub's "latest release" and offer the update.
 
 The version comes from `config/version` in `project.godot`. The icon is rendered from the Corsair model by
 `packaging/make_icon.py` (see the comment at the top of that file).
