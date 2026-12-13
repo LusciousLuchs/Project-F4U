@@ -10,6 +10,7 @@
 //   --frames N                quit after N frames
 #include "CameraRig.hpp"
 #include "HudKit.hpp"
+#include "Audio.hpp"
 #include "Scene.hpp"
 
 #include "compat/raylib.hpp"
@@ -63,6 +64,7 @@ private:
     Game g_;
     Scene scene_;
     FdHud hud_;
+    Audio audio_;
     bool quitting_ = false, fixedCam_ = false, quitAfterShot_ = false;
     V3 fixedEye_{}, fixedAt_{};
     std::string shotPath_;
@@ -83,6 +85,7 @@ void App::start(MissionType t, Type ac, bool autopilot) {
     g.hs.paused = false; g.hs.damagePanel = false; g.hs.flashTime = 0; g.hs.timeScale = 1; g.hs.bailConfirm = 0;
     g.sp = g.sr = g.sy = 0; g.lastMarks = 0;
     g.mode = Mode::Flying;
+    audio_.reset();
 }
 
 void App::attract() {
@@ -98,6 +101,7 @@ void App::attract() {
     g.cam = CameraState(); g.cam.view = View::Chase; g.cam.dist = 26;
     g.mode = Mode::Menu;
     setMouseStick(false);
+    audio_.reset();
 }
 
 void App::commonKeys() {
@@ -313,6 +317,7 @@ void App::frame(float rawDt) {
         g.cam.eye = fixedEye_; g.cam.fwd = norm(fixedAt_ - fixedEye_);
         g.cam.up = norm(cross(cross(g.cam.fwd, V3{0, 1, 0}), g.cam.fwd)); g.cam.fovy = 50;
     }
+    audio_.update(g.w, g.cam, frameDt, hs.paused || g.mode == Mode::Menu);
 
     const float W = float(rl::GetScreenWidth()), H = float(rl::GetScreenHeight());
     rl::BeginDrawing();
@@ -378,6 +383,7 @@ int App::run(int argc, char** argv) {
 
     hud_.setGame(&g_);
     hud_.loadFont();
+    audio_.init();
 
     bool okAc = true;
     const Type ac = typeFromKey(acKey.c_str(), &okAc);
@@ -414,6 +420,7 @@ int App::run(int argc, char** argv) {
         if (maxFrames_ >= 0 && frame_ >= maxFrames_) break;
         ++frame_;
     }
+    audio_.shutdown();
     hud_.unloadFont();
     scene_.unload();
     rl::CloseWindow();

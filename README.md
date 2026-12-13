@@ -73,14 +73,16 @@ Project-F4U/
     Land.cpp                island terrain, jungle canopy, trees, revetments, ground units, infantry
     Camera.*                cockpit, chase, orbit, padlock, tower/LSO, fly-by, other-aircraft views
     Hud.*                   instrument panel, gunsight, LSO / deck lights, damage panel, labels, menu, debrief
-    Audio.*                 procedural engine / wind / guns / explosions into an AudioStreamGenerator
-  src/shared/               front-end code with no engine types: game state, menu state, the camera rig
+    Audio.*                 the shared synth into an AudioStreamGenerator
+  src/shared/               front-end code with no engine types: game state, menu state, the camera rig, and
+                            Synth.* (procedural engine / propeller / wind / guns / explosions)
   src/foundry/              the Foundry front end (in progress): FlightDeck-Foundry.exe
     main.cpp                window, input (keyboard, mouse, XInput gamepad), menu, missions, command line
     Scene.*                 sky dome, sea, the Blender models posed from the sim, clouds, smoke, flak, wakes, tracers
     Hud.cpp  HudKit.*       the Godot HUD's code on Foundry's 2D drawing
     Land.*                  island terrain, jungle canopy, reef water, trees, revetments, ground units, infantry
     Frame.hpp               sim-to-engine frame conversions
+    Audio.*                 the shared synth into a Foundry audio stream (WinMM)
   blender/build_models.py   builds every aircraft, ship class, vehicle, soldier, building and tree
                             -> blender/models/*.blend + project/assets/models/*.glb
   tools/fd_dump.cpp         writes blender/specs.json (geometry straight from the simulation's airframe data)
@@ -126,7 +128,8 @@ cmake --build build-fd --target FlightDeck-Foundry -j
 --aircraft f4u --view cockpit`), plus `--size 1600x900`, `--frames N` and `--shot file.ppm --shot-frame N`.
 It flies every mission with the menu, HUD, instrument panel, damage panel, effects and gamepad: carriers and ships,
 the islands with their jungle, beaches, reefs, airfields and ground units, and an ocean with drifting ripples, a sun
-glint and turquoise lagoons. Still to come on Foundry: audio, the updater and the installer.
+glint and turquoise lagoons, and the same procedural sound as the Godot build. Still to come on Foundry: the updater
+and the installer.
 The release is still the Godot build.
 
 **Models**: the `.glb` files are committed. To rebuild them after changing the airframe data:
