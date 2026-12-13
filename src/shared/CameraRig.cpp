@@ -1,6 +1,5 @@
 // Camera rig: cockpit (free look), chase, orbit, padlock, tower / LSO platform, fly-by and other aircraft.
-// Works in the simulation's frame; the scene turns the result into a Godot camera at the floating origin.
-#include "Camera.hpp"
+#include "CameraRig.hpp"
 
 namespace fd {
 using namespace pac;
@@ -37,7 +36,7 @@ void updateCamera(CameraState& cam, const World& w, float dt, const PointerState
         }
         focus = &w.ac(cam.otherIdx);
     }
-    const float mdx = ptr.delta.x, mdy = ptr.delta.y, wheel = ptr.wheel;
+    const float mdx = ptr.dx, mdy = ptr.dy, wheel = ptr.wheel;
     const bool rmb = ptr.right;
     const Euler e = toEuler(focus->rot);
     const V3 worldUp{0, 1, 0};
@@ -146,15 +145,14 @@ void updateCamera(CameraState& cam, const World& w, float dt, const PointerState
     cam.up = norm(cross(r, cam.fwd));
 }
 
-bool project(const CameraState& cam, godot::Vector2 screen, V3 world, godot::Vector2& out) {
-    const float W = screen.x, H = screen.y;
+bool projectPoint(const CameraState& cam, float W, float H, V3 world, float& x, float& y) {
     const V3 rel = world - cam.eye;
     const V3 right = norm(cross(cam.fwd, cam.up));
     const float z = dot(rel, cam.fwd);
     if (z < 0.3f) return false;
     const float th = std::tan(cam.fovy * 0.5f * kDeg), aspect = W / H;
-    out.x = W * 0.5f + dot(rel, right) / (z * th * aspect) * W * 0.5f;
-    out.y = H * 0.5f - dot(rel, cam.up) / (z * th) * H * 0.5f;
+    x = W * 0.5f + dot(rel, right) / (z * th * aspect) * W * 0.5f;
+    y = H * 0.5f - dot(rel, cam.up) / (z * th) * H * 0.5f;
     return true;
 }
 

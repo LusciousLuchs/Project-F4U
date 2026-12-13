@@ -1,5 +1,5 @@
 #include "Hud.hpp"
-#include "Camera.hpp"
+#include "CameraRig.hpp"
 
 #include <godot_cpp/classes/theme_db.hpp>
 #include <godot_cpp/variant/packed_color_array.hpp>
@@ -11,6 +11,13 @@
 namespace fd {
 using namespace godot;
 using namespace pac;
+
+static bool project(const CameraState& cam, Vector2 screen, V3 world, Vector2& out) {
+    float x, y;
+    if (!projectPoint(cam, screen.x, screen.y, world, x, y)) return false;
+    out = Vector2(x, y);
+    return true;
+}
 
 // ============================================================ drawing kit
 void FdHud::text(const char* s, float x, float y, int size, Color c) {

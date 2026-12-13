@@ -1,5 +1,5 @@
 #include "FlightDeck.hpp"
-#include "Camera.hpp"
+#include "CameraRig.hpp"
 
 #include <godot_cpp/classes/canvas_layer.hpp>
 #include <godot_cpp/classes/engine.hpp>
@@ -159,7 +159,7 @@ void FlightDeck::_input(const Ref<InputEvent>& ev) {
             pressed_.insert(code);
         }
     } else if (auto* mm = Object::cast_to<InputEventMouseMotion>(ev.ptr())) {
-        ptr_.delta += mm->get_relative();
+        { const Vector2 r = mm->get_relative(); ptr_.dx += r.x; ptr_.dy += r.y; }
     } else if (auto* mb = Object::cast_to<InputEventMouseButton>(ev.ptr())) {
         if (mb->is_pressed()) {
             if (mb->get_button_index() == MOUSE_BUTTON_WHEEL_UP) ptr_.wheel += 1;
@@ -237,8 +237,8 @@ void FlightDeck::playerInput(float dt) {
     if (pressed(KEY_M)) setMouseStick(!hs.mouseStick);
     if (hs.mouseStick) {
         if (!Input::get_singleton()->is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)) {
-            hs.stickX = clampf(hs.stickX + ptr_.delta.x * 0.004f, -1, 1);
-            hs.stickY = clampf(hs.stickY + ptr_.delta.y * 0.004f, -1, 1);
+            hs.stickX = clampf(hs.stickX + ptr_.dx * 0.004f, -1, 1);
+            hs.stickY = clampf(hs.stickY + ptr_.dy * 0.004f, -1, 1);
         }
         if (joyPressed(-100)) hs.stickX = hs.stickY = 0;
     }
@@ -382,7 +382,7 @@ void FlightDeck::_process(double delta) {
         if (pl.marks.size() > g.lastMarks) { g.cam.shake = std::min(0.05f, g.cam.shake + 0.012f * float(pl.marks.size() - g.lastMarks)); g.lastMarks = pl.marks.size(); }
     }
     PointerState p = ptr_;
-    if (hs.mouseStick && g.mode == Mode::Flying && !Input::get_singleton()->is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)) p.delta = Vector2();
+    if (hs.mouseStick && g.mode == Mode::Flying && !Input::get_singleton()->is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)) p.dx = p.dy = 0;
     p.right = Input::get_singleton()->is_mouse_button_pressed(MOUSE_BUTTON_RIGHT);
     p.left = Input::get_singleton()->is_mouse_button_pressed(MOUSE_BUTTON_LEFT) && g.mode != Mode::Menu;
     updateCamera(g.cam, g.w, hs.paused ? 0.0f : frameDt, p);

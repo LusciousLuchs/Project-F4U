@@ -25,10 +25,17 @@ else()
     target_compile_options(fd_sim PRIVATE -Wall -Wextra -Wno-missing-field-initializers)
 endif()
 
+# ---- shared by the front ends: game state and the camera rig (no engine types) ----
+file(GLOB SHARED_SOURCES CONFIGURE_DEPENDS src/shared/*.cpp)
+add_library(fd_shared STATIC ${SHARED_SOURCES})
+target_include_directories(fd_shared PUBLIC src/shared)
+target_link_libraries(fd_shared PUBLIC fd_sim)
+set_target_properties(fd_shared PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON POSITION_INDEPENDENT_CODE ON)
+
 # ---- the GDExtension: Godot front end (scene, models, camera, HUD, input, effects) ----
 file(GLOB GAME_SOURCES CONFIGURE_DEPENDS src/game/*.cpp src/game/*.hpp)
 add_library(flight_deck SHARED ${GAME_SOURCES})
-target_link_libraries(flight_deck PRIVATE godot-cpp fd_sim)
+target_link_libraries(flight_deck PRIVATE godot-cpp fd_shared)
 get_target_property(GODOTCPP_SUFFIX godot-cpp GODOTCPP_SUFFIX)
 set(FD_BIN_DIR "${CMAKE_CURRENT_SOURCE_DIR}/project/bin/")
 set_target_properties(flight_deck PROPERTIES
