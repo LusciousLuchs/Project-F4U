@@ -58,7 +58,7 @@ Forward+-only feature, but it is tuned for Forward+.
 ## Layout
 
 ```
-godot/
+Project-F4U/
   CMakeLists.txt            builds godot-cpp, the simulation library, the extension, tests and tools
   src/sim/                  the simulation: plain C++20 with no Godot dependency (namespace pac)
     Aircraft.*  AircraftData.cpp   6-DOF flight model, engine and systems, component damage model, the 4 types
@@ -86,17 +86,16 @@ godot/
 ## Building
 
 You need CMake 3.17 or later, a C++20 compiler and Godot 4.8. Fetch the submodule first:
-`git submodule update --init godot/thirdparty/godot-cpp`.
+`git submodule update --init thirdparty/godot-cpp`.
 
 **Linux**
 ```
-cd godot
 cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j            # -> project/bin/libflight_deck.linux.template_debug.x86_64.so
 ./build/fd_sim_tests              # simulation tests
 ```
 
-**Windows**: open `godot/` in Visual Studio or CLion (CMake project) and build the `flight_deck` target. Or
+**Windows**: open the repository root in Visual Studio or CLion (CMake project) and build the `flight_deck` target. Or
 cross-compile from Linux with mingw-w64:
 ```
 cmake -B build-win -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64.cmake -DCMAKE_BUILD_TYPE=Release
@@ -143,8 +142,8 @@ the installed exe, and the portable exe, each flying the deck launch and combat 
 ## Running
 
 ```
-godot --path godot/project                       # menu
-godot --path godot/project -- --mission recovery --aircraft f4u
+godot --path project                       # menu
+godot --path project -- --mission recovery --aircraft f4u
 ```
 
 Command-line options go after `--`:
@@ -163,7 +162,7 @@ Command-line options go after `--`:
 
 Headless check, as used during development (software Vulkan under Xvfb):
 ```
-VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json xvfb-run -a godot --path godot/project \
+VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json xvfb-run -a godot --path project \
   --rendering-driver vulkan --write-movie out/f.png --fixed-fps 30 --quit-after 60 \
   -- --mission recovery --aircraft f4u --autopilot --view tower --warp 44
 ```
