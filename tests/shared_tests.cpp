@@ -57,18 +57,32 @@ int main() {
     CHECK(checksumFor(sums, "FlightDeck-1.0.1-win64.zip").empty());
     CHECK(checksumFor(sums, "x").empty());
 
-    // the synth: an engine at 2000 rpm with 14 cylinders fires at 233 Hz; output stays within [-1, 1]
+    // the synth: with no aircraft and the camera high above the sea it is silent; at sea level only the
+    // sea washes, quietly; output always stays within [-1, 1]
     {
-        pac::World w;
-        CameraState cam;
-        SoundSynth s(44100);
-        s.update(w, cam, 1.0f / 60.0f, false);   // no player: wind and engine silent
-        std::vector<float> buf(44100 * 2);
-        s.render(buf.data(), 44100);
-        double sum = 0, peak = 0;
-        for (float v : buf) { sum += double(v) * v; peak = std::max(peak, double(std::fabs(v))); }
-        CHECK(peak <= 0.8 + 1e-6);
-        CHECK(std::sqrt(sum / double(buf.size())) < 0.01);
+        auto run = [](float height, double& rms, double& peak) {
+            pac::World w;
+            CameraState cam;
+            cam.eye = {0, height, 0};
+            SoundSynth s(44100);
+            std::vector<float> buf(4410 * 2);
+            rms = 0; peak = 0;
+            double sum = 0; size_t count = 0;
+            for (int f = 0; f < 10; ++f) {
+                w.time += 0.1f;
+                s.update(w, cam, 0.1f, false);
+                s.render(buf.data(), 4410);
+                for (float v : buf) { sum += double(v) * v; peak = std::max(peak, double(std::fabs(v))); }
+                count += buf.size();
+            }
+            rms = std::sqrt(sum / double(count));
+        };
+        double rms, peak;
+        run(3000, rms, peak);
+        CHECK(peak < 1e-4);
+        run(5, rms, peak);
+        CHECK(peak <= 0.92 + 1e-6);
+        CHECK(rms > 1e-4 && rms < 0.05);
     }
 
     std::printf(failures ? "%d failure(s)\n" : "all shared tests passed\n", failures);

@@ -107,4 +107,8 @@ if(FD_BUILD_TESTS AND NOT CMAKE_CROSSCOMPILING)
     add_executable(fd_dump tools/fd_dump.cpp)
     target_link_libraries(fd_dump PRIVATE fd_sim)
     set_target_properties(fd_dump PROPERTIES CXX_STANDARD 20)
+    # sound check: renders scripted scenarios to WAV files: cmake --build build --target fd_sound && ./build/fd_sound out_dir
+    add_executable(fd_sound tools/fd_sound.cpp)
+    target_link_libraries(fd_sound PRIVATE fd_shared)
+    set_target_properties(fd_sound PROPERTIES CXX_STANDARD 20)
 endif()
