@@ -74,9 +74,14 @@ Project-F4U/
     Camera.*                cockpit, chase, orbit, padlock, tower/LSO, fly-by, other-aircraft views
     Hud.*                   instrument panel, gunsight, LSO / deck lights, damage panel, labels, menu, debrief
     Audio.*                 the shared synth into an AudioStreamGenerator
-  src/shared/               front-end code with no engine types: game state, menu state, the camera rig, and
-                            Synth.* (procedural engine / propeller / wind / guns / explosions), UpdateKit.* (the
-                            updaters' version compare, release-feed reader, SHA256SUMS and SHA-256)
+  src/shared/               front-end code with no engine types: game state, menu state, the camera rig, the
+                            sound, and UpdateKit.* (the updaters' version compare, release-feed reader, SHA256SUMS
+                            and SHA-256)
+    Synth.*                 the sound scene: engines, rounds, bursts, hits, cockpit and deck noises placed around
+                            the camera (propagation delay, doppler, air absorption), the cockpit and canopy buses
+    SynthVoices.*           the voices: a radial engine with its propeller, and one-shot patches (gunshots by
+                            calibre, flak, bombs, splashes, hits by part, the wire, gear locks ...)
+    Dsp.hpp                 noise, filters, a sine table, smoothing
   src/foundry/              the Foundry front end (in progress): FlightDeck-Foundry.exe
     main.cpp                window, input (keyboard, mouse, XInput gamepad), menu, missions, command line
     Scene.*                 sky dome, sea, the Blender models posed from the sim, clouds, smoke, flak, wakes, tracers
@@ -88,6 +93,7 @@ Project-F4U/
   blender/build_models.py   builds every aircraft, ship class, vehicle, soldier, building and tree
                             -> blender/models/*.blend + project/assets/models/*.glb
   tools/fd_dump.cpp         writes blender/specs.json (geometry straight from the simulation's airframe data)
+  tools/fd_sound.cpp        sound check: flies scripted scenarios and writes what the synth makes of them to WAV
   tests/sim_tests.cpp       native tests of the flight and damage model, deck ops, AI and missions
   tests/shared_tests.cpp    native tests of the shared front-end code (updater helpers, SHA-256, the synth)
   project/                  the Godot project (no scripts)
@@ -134,6 +140,18 @@ It flies every mission with the menu, HUD, instrument panel, damage panel, effec
 the islands with their jungle, beaches, reefs, airfields and ground units, and an ocean with drifting ripples, a sun
 glint and turquoise lagoons, and the same procedural sound as the Godot build. Releases ship it as a preview next to
 the Godot build (`FlightDeck-Foundry-<version>-Setup.exe` and `-win64.zip`), with its own installer and updater.
+
+**Sound** is synthesized as the game runs: no recordings. Every engine, round, shell burst, splash and hit in the
+sim is a voice placed where it happened, heard late by its distance at the speed of sound, with doppler and air
+absorption. To hear the sound without the game, or to tune it:
+```
+cmake --build build --target fd_sound
+./build/fd_sound out/                          # every scenario: launch flyby dogfight dive recovery flak deck
+./build/fd_sound out/ dive flyby               # some of them
+./build/fd_sound engine f4u 2700 1 1 70 0 4 e.wav   # one engine: type rpm load thrust speed interior seconds
+./build/fd_sound patch gun 12.7 g.wav 12.5 20       # one patch: a .50 firing 20 rounds at 12.5 a second
+```
+Each scenario prints its level second by second and how much of real time the synth took.
 
 **Models**: the `.glb` files are committed. To rebuild them after changing the airframe data:
 ```

@@ -12,7 +12,7 @@ void Audio::init(Node* parent) {
     gen->set_buffer_length(0.15f);
     player_ = memnew(AudioStreamPlayer);
     player_->set_stream(gen);
-    player_->set_volume_db(-6.0f);
+    player_->set_volume_db(0.0f);   // unity: the synth has its own compressor and soft clip
     parent->add_child(player_);
     player_->play();
     pb_ = player_->get_stream_playback();

@@ -14,7 +14,7 @@ void Audio::init() {
     ::SetAudioStreamBufferSizeDefault(4096);
     stream_ = ::LoadAudioStream(unsigned(synth_.rate()), 32, 2);
     if (!::IsAudioStreamValid(stream_)) { ::CloseAudioDevice(); return; }
-    ::SetAudioStreamVolume(stream_, 0.5f);   // -6 dB, as in the Godot build
+    ::SetAudioStreamVolume(stream_, 1.0f);   // unity: the synth has its own compressor and soft clip
     ::PlayAudioStream(stream_);
     ok_ = true;
 }
