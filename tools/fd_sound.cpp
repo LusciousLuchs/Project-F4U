@@ -11,6 +11,7 @@
 #include "Synth.hpp"
 #include "SynthVoices.hpp"
 
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -73,14 +74,18 @@ void render(const Scenario& sc, const std::string& dir) {
     double secSum = 0, secPeak = 0, allSum = 0, allPeak = 0;
     int maxEng = 0, maxShots = 0;
     float nearest = 1e9f;
+    double synthSec = 0, updSec = 0;
     std::printf("%s: %s\n", sc.name, sc.what);
     for (int f = 0; f < frames; ++f) {
         const float t = float(f) / 60.0f;
         if (sc.frame && !sc.frame(w, m, cam, t)) break;
         for (int k = 0; k < kSub; ++k) { w.step(kDt); if (m.type != MissionType::COUNT) updateMission(w, m, kDt); }
         if (!sc.customCamera) fd::updateCamera(cam, w, 1.0f / 60.0f, ptr);
+        const auto c0 = std::chrono::steady_clock::now();
         syn.update(w, cam, 1.0f / 60.0f, false);
+        updSec += std::chrono::duration<double>(std::chrono::steady_clock::now() - c0).count();
         syn.render(buf.data(), kFrame);
+        synthSec += std::chrono::duration<double>(std::chrono::steady_clock::now() - c0).count();
         out.insert(out.end(), buf.begin(), buf.end());
         const auto s = syn.stats();
         for (auto& a : w.aircraft) if (a->alive() && a->id != w.player) nearest = std::min(nearest, len(a->pos - cam.eye));
@@ -100,8 +105,8 @@ void render(const Scenario& sc, const std::string& dir) {
         }
     }
     const double rms = std::sqrt(allSum / std::max<double>(1, double(out.size())));
-    std::printf("  overall rms %.1f dBFS, peak %.1f dBFS, up to %d engines and %d one-shots\n", 20 * std::log10(rms + 1e-9),
-                20 * std::log10(allPeak + 1e-9), maxEng, maxShots);
+    std::printf("  overall rms %.1f dBFS, peak %.1f dBFS, up to %d engines and %d one-shots; synth %.1f%% of real time (update %.1f%%)\n", 20 * std::log10(rms + 1e-9),
+                20 * std::log10(allPeak + 1e-9), maxEng, maxShots, 100.0 * synthSec / (double(out.size()) / 2 / kRate), 100.0 * updSec / (double(out.size()) / 2 / kRate));
     const std::string path = dir + "/" + sc.name + ".wav";
     if (!writeWav(path, out)) std::printf("  could not write %s\n", path.c_str());
 }

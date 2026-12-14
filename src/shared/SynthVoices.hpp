@@ -100,6 +100,7 @@ private:
     dsp::Noise rnd_{1};
     dsp::Svf nLp_; dsp::OnePoleHP nHp_, rHp_; dsp::OnePoleLP rLp_, absorb_, cHp_;
     float nEnv_ = 0, dN_ = 0, bEnv_ = 0, dB_ = 0, rEnv_ = 0, dR_ = 0, cEnvRate_ = 0, dC_ = 0, click_ = 0;
+    float bSweep_ = 1, dBF_ = 0;   // the body's pitch sweep: exp(-t / bFTau), run as a product
     float mEnv_[4]{}, dM_[4]{};
     double bPh_ = 0, mPh_[4]{};
     float am_ = 1, amT_ = 1;

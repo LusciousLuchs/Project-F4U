@@ -22,7 +22,12 @@ struct Spatial { float gain = 0, gl = 0.7071f, gr = 0.7071f, lp = 18000, pitch =
 
 struct Pend {
     Patch patch; float gain, gl, gr, lp, pitch, frac, delay; bool interior; uint32_t seed;
+    int64_t at = 0;   // the sample it starts on, once placed
+    bool minor = false;
 };
+constexpr int kMaxMinorPerFrame = 8;
+constexpr int kMinorVoices = 64;      // the frequent small sounds share this many voices; the rest are for the big ones
+constexpr size_t kMaxWaiting = 1500;
 
 // Loudness of one round at 4 m, by calibre.
 float gunLoudness(float cal) {
@@ -61,9 +66,10 @@ struct SoundSynth::Impl {
     struct History { std::vector<Snap> ring; size_t head = 0, count = 0; float lastT = -1; };
     std::vector<History> hist;
     std::vector<std::unique_ptr<Slot>> engines;
-    std::array<OneShot, 160> shots;
-    std::array<bool, 160> shotInterior{};
+    std::array<OneShot, 128> shots;
+    std::array<bool, 128> shotInterior{}, shotMinor{};
     std::vector<Pend> pend;
+    std::vector<Pend> waiting;   // placed in time, not yet started (sound still on its way)
     // what has been seen of the world
     float lastTime = -1; int lastPlayer = -2;
     struct Prev {
@@ -121,9 +127,9 @@ struct SoundSynth::Impl {
         return s;
     }
 
-    void queue(const Patch& p, const Spatial& s, float frac, float delay, bool interior, float pitchVar = 0.03f) {
-        if (s.gain < 2e-4f || pend.size() > 400) return;
-        pend.push_back({p, s.gain, s.gl, s.gr, s.lp, s.pitch * (1.0f + pitchVar * rnd.white()), frac, delay, interior, seedCounter++ * 2654435761u});
+    void queue(const Patch& p, const Spatial& s, float frac, float delay, bool interior, float pitchVar = 0.03f, bool minor = false) {
+        if (s.gain < 6e-4f || pend.size() > 400) return;   // below about -65 dB: lost under everything else
+        pend.push_back({p, s.gain, s.gl, s.gr, s.lp, s.pitch * (1.0f + pitchVar * rnd.white()), frac, delay, interior, seedCounter++ * 2654435761u, 0, minor});
     }
     void queueInterior(const Patch& p, float gain, float frac, float pan = 0, float pitchVar = 0.03f) {
         Spatial s; s.gain = gain; s.gl = std::sqrt(0.5f * (1 - pan)); s.gr = std::sqrt(0.5f * (1 + pan)); s.lp = 18000; s.pitch = 1;
@@ -247,7 +253,12 @@ void SoundSynth::Impl::updateEvents(const World& w, float span) {
     const Aircraft* pl = w.player >= 0 ? &w.ac(w.player) : nullptr;
 
     // every round fired: aircraft guns, gunners, AA, guns ashore
-    int budget = 180, cracks = 0;
+    // frequent small sounds (other people's rounds, small shell bursts, small splashes, sparks): only the loudest few
+    // each frame get a voice; around a task group in full cry there are hundreds a second, and past the loudest
+    // they blur into the roar anyway
+    struct Minor { Patch patch; Spatial s; float frac, pitchVar; };
+    std::vector<Minor> minor;
+    int cracks = 0;
     for (const Projectile& b : w.bullets) {
         const float ts = now - b.age;
         const bool own = pl && b.owner == w.player;
@@ -262,13 +273,8 @@ void SoundSynth::Impl::updateEvents(const World& w, float span) {
                     const float side = clampv(dot(norm(muzzle - eye), right), -1, 1);
                     queueInterior(gunThumpPatch(cal), 0.55f, fracOf(ts), side * 0.6f, 0.08f);
                 }
-            } else if (budget > 0) {
-                const float d = len(muzzle - eye);
-                if (d < gunRange(cal)) {
-                    --budget;
-                    const Spatial s = spatial(muzzle, srcVel, 4.0f, gunLoudness(cal), 0.85f);
-                    queue(gunPatch(cal), s, fracOf(ts), s.delay, false, 0.05f);
-                }
+            } else if (len(muzzle - eye) < gunRange(cal)) {
+                minor.push_back({gunPatch(cal), spatial(muzzle, srcVel, 4.0f, gunLoudness(cal), 0.85f), fracOf(ts), 0.05f});
             }
         }
         // supersonic rounds passing close: the crack of the shock wave
@@ -327,8 +333,7 @@ void SoundSynth::Impl::updateEvents(const World& w, float span) {
         case FxKind::Explosion: {
             if (e.size <= 2.5f && e.life <= 1.3f) {   // a small HE shell bursting (20 / 25 / 40 mm)
                 if (d > 4000) break;
-                const Spatial s = spatial(e.pos, e.vel, 10.0f, 0.55f, 0.85f);
-                queue(flakPatch(0.4f), s, fr, s.delay, false);
+                minor.push_back({flakPatch(0.4f), spatial(e.pos, e.vel, 10.0f, 0.55f, 0.85f), fr, 0.03f});
             } else {
                 if (d > 20000) break;
                 const Spatial s = spatial(e.pos, e.vel, 25.0f, 2.0f, 0.8f);
@@ -358,18 +363,23 @@ void SoundSynth::Impl::updateEvents(const World& w, float span) {
         case FxKind::Splash: case FxKind::ShellSplash: case FxKind::WaterImpact: {
             if (d > (e.size <= 2.0f ? 350.0f : 5000.0f)) break;
             const Spatial s = spatial(e.pos, {}, 15.0f, e.size <= 2.0f ? 0.25f : 0.55f, 0.9f);
-            queue(splashPatch(e.size / 4.0f), s, fr, s.delay, false, 0.1f);
+            if (e.size <= 2.0f) minor.push_back({splashPatch(e.size / 4.0f), s, fr, 0.1f});
+            else queue(splashPatch(e.size / 4.0f), s, fr, s.delay, false, 0.1f);
             break;
         }
         case FxKind::HitSpark: {
             if (d > 150) break;
-            const Spatial s = spatial(e.pos, e.vel, 5.0f, 0.3f, 1.0f);
-            queue(impactPatch(Impact::Skin), s, fr, s.delay, false, 0.15f);
+            minor.push_back({impactPatch(Impact::Skin), spatial(e.pos, e.vel, 5.0f, 0.3f, 1.0f), fr, 0.15f});
             break;
         }
         default: break;
         }
     }
+    if (minor.size() > size_t(kMaxMinorPerFrame)) {
+        std::nth_element(minor.begin(), minor.begin() + kMaxMinorPerFrame, minor.end(), [](const Minor& x, const Minor& y) { return x.s.gain > y.s.gain; });
+        minor.resize(size_t(kMaxMinorPerFrame));
+    }
+    for (const Minor& m : minor) queue(m.patch, m.s, m.frac, m.s.delay, false, m.pitchVar, true);
     // the radio: a squelch break with each new call
     for (const RadioMsg& m : w.radio) {
         if (m.time <= lastRadio) continue;
@@ -559,19 +569,41 @@ void SoundSynth::Impl::renderLoops(int n) {
 
 void SoundSynth::Impl::render(float* out, int n) {
     extL.assign(size_t(n), 0.0f); extR.assign(size_t(n), 0.0f); inL.assign(size_t(n), 0.0f); inR.assign(size_t(n), 0.0f);
-    // start what was queued this frame
-    for (const Pend& p : pend) {
-        const int64_t at = clock + int64_t(p.frac * float(n)) + int64_t(p.delay * fs);
-        int slot = -1; float quietest = 1e9f;
-        for (int k = 0; k < int(shots.size()); ++k) {
-            if (!shots[size_t(k)].active()) { slot = k; break; }
-            if (shots[size_t(k)].loudness() < quietest) { quietest = shots[size_t(k)].loudness(); slot = k; }
-        }
-        if (slot < 0 || (shots[size_t(slot)].active() && quietest >= p.gain)) continue;
-        shots[size_t(slot)].start(p.patch, p.gain, p.gl, p.gr, p.lp, p.pitch, at, p.seed, fs);
-        shotInterior[size_t(slot)] = p.interior;
+    // place what was queued this frame in time, then start whatever is due in this block
+    for (Pend& p : pend) {
+        p.at = clock + int64_t(p.frac * float(n)) + int64_t(p.delay * fs);
+        waiting.push_back(p);
     }
     pend.clear();
+    if (waiting.size() > kMaxWaiting) {
+        std::nth_element(waiting.begin(), waiting.begin() + kMaxWaiting, waiting.end(), [](const Pend& x, const Pend& y) { return x.gain > y.gain; });
+        waiting.resize(kMaxWaiting);
+    }
+    const int64_t blockEnd = clock + n;
+    auto due = std::partition(waiting.begin(), waiting.end(), [blockEnd](const Pend& p) { return p.at >= blockEnd; });
+    std::sort(due, waiting.end(), [](const Pend& x, const Pend& y) { return x.gain > y.gain; });
+    int activeMinor = 0;
+    for (size_t k = 0; k < shots.size(); ++k) activeMinor += shots[k].active() && shotMinor[k] ? 1 : 0;
+    for (auto it = due; it != waiting.end(); ++it) {
+        const Pend& p = *it;
+        // a free voice, or else the quietest one this sound may take: any for a big sound, only a minor one for a minor
+        // sound once the minor sounds have used their share
+        const bool minorFull = p.minor && activeMinor >= kMinorVoices;
+        int slot = -1; float quietest = 1e9f;
+        for (int k = 0; k < int(shots.size()); ++k) {
+            const OneShot& o = shots[size_t(k)];
+            if (!o.active()) { if (!minorFull) { slot = k; quietest = -1; break; } continue; }
+            if (minorFull && !shotMinor[size_t(k)]) continue;
+            if (o.loudness() < quietest) { quietest = o.loudness(); slot = k; }
+        }
+        if (slot < 0 || (quietest >= 0 && quietest >= p.gain)) continue;
+        if (shots[size_t(slot)].active() && shotMinor[size_t(slot)]) --activeMinor;
+        shots[size_t(slot)].start(p.patch, p.gain, p.gl, p.gr, p.lp, p.pitch, p.at, p.seed, fs);
+        shotInterior[size_t(slot)] = p.interior;
+        shotMinor[size_t(slot)] = p.minor;
+        if (p.minor) ++activeMinor;
+    }
+    waiting.erase(due, waiting.end());
     for (auto& e : engines) e->v.render(extL.data(), extR.data(), inL.data(), inR.data(), n);
     engines.erase(std::remove_if(engines.begin(), engines.end(), [](const std::unique_ptr<Slot>& s) { return s->v.finished(); }), engines.end());
     for (size_t k = 0; k < shots.size(); ++k)
@@ -643,14 +675,14 @@ void SoundSynth::reset() {
     Impl& I = *p_;
     I.lastTime = -1; I.lastPlayer = -2; I.pp = Impl::Prev{}; I.hist.clear();
     for (auto& e : I.engines) e->v.fadeOut();
-    I.pend.clear();
+    I.pend.clear(); I.waiting.clear();
 }
 
 SoundSynth::Stats SoundSynth::stats() const {
     Stats s;
     s.engines = int(p_->engines.size());
     for (const OneShot& o : p_->shots) s.oneShots += o.active() ? 1 : 0;
-    s.pending = int(p_->pend.size());
+    s.pending = int(p_->pend.size() + p_->waiting.size());
     return s;
 }
 

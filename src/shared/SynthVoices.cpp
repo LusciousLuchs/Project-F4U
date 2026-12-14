@@ -53,6 +53,11 @@ EngineProfile engineProfile(pac::Type t) {
 // harmonics, as in a recording. Fixed cylinder-to-cylinder differences in strength and timing make the lumpy,
 // throbbing beat of a radial at the cam rate; a burst of gas noise with each pulse makes the rasp; a soft
 // saturation makes the growl at full power. The cowling and collector ring colour it gently (low-Q bands).
+namespace {
+// the propeller's harmonics fall off as 1 / h^1.25
+const float kHarmW[12] = {1.0f, 0.4204f, 0.2533f, 0.1768f, 0.1337f, 0.1065f, 0.0878f, 0.0743f, 0.0642f, 0.0562f, 0.0499f, 0.0447f};
+}  // namespace
+
 void EngineVoice::init(const EngineProfile& prof, float fs, uint32_t seed) {
     pr_ = prof; fs_ = fs; rnd_ = Noise(seed);
     for (int c = 0; c < pr_.cylinders; ++c) {
@@ -164,7 +169,7 @@ void EngineVoice::render(float* extL, float* extR, float* inL, float* inR, int n
         for (int h = 1; h <= 12 && tgt_.blades > 0; ++h) {
             if (bpf * float(h) > 5000.0f) break;
             propAm_[h - 1] += (propAmT_[h - 1] - propAm_[h - 1]) * 0.0004f;
-            tone += sinTurn(ph * float(h) + propHarmPh_[h - 1]) * propAm_[h - 1] / std::pow(float(h), 1.25f);
+            tone += sinTurn(ph * float(h) + propHarmPh_[h - 1]) * propAm_[h - 1] * kHarmW[h - 1];
         }
         const float rpmFrac = clampf(rpm / std::max(tgt_.rpmMax, 1.0f), 0, 1.3f);
         const float propAmp = tgt_.blades > 0 ? (0.2f + 0.8f * clampf(thrust_.v, 0, 1.2f)) * rpmFrac * rpmFrac : 0.0f;
@@ -206,6 +211,7 @@ void OneShot::start(const Patch& p, float gain, float gl, float gr, float lpHz, 
     cHp_ = OnePoleLP(); cHp_.set(1500, fs);
     nEnv_ = 0; dN_ = decayPerSample(p.nDec, fs);
     bEnv_ = 1; dB_ = decayPerSample(p.bDec, fs); bPh_ = 0;
+    bSweep_ = 1; dBF_ = decayPerSample(std::max(p.bFTau, 1e-4f), fs);
     rEnv_ = 0; dR_ = decayPerSample(p.rDec, fs);
     cEnvRate_ = p.cRate; dC_ = decayPerSample(p.cDec, fs); click_ = 0;
     for (int m = 0; m < 4; ++m) { mEnv_[m] = 1; dM_[m] = decayPerSample(p.mDec[m], fs); mPh_[m] = rnd_.uni(); }
@@ -216,42 +222,53 @@ bool OneShot::render(float* L, float* R, int n, int64_t blockStart) {
     if (!on_) return false;
     const float invFs = 1.0f / fs_;
     const int64_t nAtkS = std::max<int64_t>(1, int64_t(p_.nAtk * fs_)), rAtkS = std::max<int64_t>(1, int64_t(p_.rAtk * fs_));
+    // each ingredient is skipped once it has died below hearing at this voice's level; the voice ends when all have
+    const float floor = 2e-5f / std::max(gain_, 1e-6f);
     for (int i = 0; i < n; ++i) {
         if (blockStart + i < at_) continue;
         if (t_ >= len_) { on_ = false; return false; }
         const float t = float(t_) * invFs;
+        bool alive = false;
         if ((t_ & 31) == 0) {
             nLp_.set((p_.nLP1 + (p_.nLP0 - p_.nLP1) * std::exp(-t / std::max(p_.nLPTau, 1e-4f))) * pitch_, 0.7f, fs_);
             amT_ = 0.65f + 0.35f * rnd_.uni();   // the rumble rolls
         }
         float s = 0;
-        if (p_.nAmp > 0) {
+        if (p_.nAmp > 0 && (t_ < nAtkS || nEnv_ * p_.nAmp > floor)) {
             if (t_ < nAtkS) nEnv_ = float(t_ + 1) / float(nAtkS); else nEnv_ *= dN_;
             s += nHp_(nLp_.low(rnd_.white())) * nEnv_ * p_.nAmp;
+            alive = true;
         }
-        if (p_.bAmp > 0) {
-            const float f = (p_.bF1 + (p_.bF0 - p_.bF1) * std::exp(-t / std::max(p_.bFTau, 1e-4f))) * pitch_;
+        if (p_.bAmp > 0 && bEnv_ * p_.bAmp > floor) {
+            const float f = (p_.bF1 + (p_.bF0 - p_.bF1) * bSweep_) * pitch_;
+            bSweep_ *= dBF_;
             bPh_ += double(f * invFs);
             s += sinTurn(float(bPh_ - std::floor(bPh_))) * bEnv_ * p_.bAmp;
             bEnv_ *= dB_;
+            alive = true;
         }
         for (int m = 0; m < p_.modes; ++m) {
+            if (mEnv_[m] * p_.mAmp[m] <= floor) continue;
             mPh_[m] += double(p_.mF[m] * pitch_ * invFs);
             s += sinTurn(float(mPh_[m] - std::floor(mPh_[m]))) * mEnv_[m] * p_.mAmp[m];
             mEnv_[m] *= dM_[m];
+            alive = true;
         }
-        if (p_.rAmp > 0) {
+        if (p_.rAmp > 0 && (t_ < rAtkS || rEnv_ * p_.rAmp > floor)) {
             if (t_ < rAtkS) rEnv_ = float(t_ + 1) / float(rAtkS); else rEnv_ *= dR_;
             am_ += (amT_ - am_) * 0.0005f;
             s += rHp_(rLp_(rnd_.pink() * 3.0f)) * rEnv_ * p_.rAmp * am_;
+            alive = true;
         }
-        if (p_.cRate > 0) {
+        if (p_.cRate > 0 && (cEnvRate_ > 0.5f || std::fabs(click_) * p_.cAmp > floor)) {
             if (rnd_.uni() < cEnvRate_ * invFs) click_ += (0.4f + rnd_.uni()) * (rnd_.uni() < 0.5f ? -1.0f : 1.0f);
             cEnvRate_ *= dC_;
             const float c = click_ - cHp_(click_);
             s += c * p_.cAmp;
             click_ *= 0.86f;
+            alive = true;
         }
+        if (!alive && t_ > std::max(nAtkS, rAtkS)) { on_ = false; return false; }
         const float v = absorb_(s) * gain_;
         L[i] += v * gl_;
         R[i] += v * gr_;
