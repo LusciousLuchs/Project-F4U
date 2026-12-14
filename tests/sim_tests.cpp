@@ -471,6 +471,34 @@ static void groundWar() {
     }
 }
 
+static void maps() {
+    // every mission each map offers, for both navies: the world sets up, the player starts whole and clear of the ground
+    for (int mi = 0; mi < int(MapId::COUNT); ++mi) {
+        const MapId map = MapId(mi);
+        int offered = 0;
+        for (Type t : {Type::F4U, Type::B5N})
+            for (int k = 0; k < int(MissionType::COUNT); ++k) {
+                if (!missionOnMap(map, k, aircraftDef(t).nation)) continue;
+                ++offered;
+                World w; Mission m;
+                setupMission(w, m, MissionType(k), t, 11, map);
+                CHECK(m.map == map);
+                w.playerAutopilot = true;
+                bool finite = true;
+                for (int i = 0; i < 240 * 4; ++i) {
+                    w.step(dt); updateMission(w, m, dt);
+                    for (auto& a : w.aircraft) if (!std::isfinite(a->pos.x + a->pos.y + a->pos.z)) finite = false;
+                }
+                const Aircraft& pl = w.ac(w.player);
+                CHECK(finite);
+                CHECKV(pl.status != Status::Crashed && pl.status != Status::Ditched, k * 100 + mi);
+                for (const Ship& sh : w.ships) CHECKV(w.groundHeight(sh.pos.x, sh.pos.z) < -2.0f || sh.speed == 0, k * 100 + mi);   // no ship aground
+            }
+        std::printf("  %-36s %zu islands, %d missions set up\n", mapDef(map).name, mapDef(map).islands.size(), offered);
+        CHECK(offered >= 12);
+    }
+}
+
 int main(int argc, char** argv) {
     const char* only = argc > 1 ? argv[1] : nullptr;
     auto run = [&](const char* name, void (*f)()) { if (!only || std::string(name).find(only) != std::string::npos) { std::printf("%s\n", name); f(); } };
@@ -485,6 +513,7 @@ int main(int argc, char** argv) {
     run("sorties", sorties);
     run("ship classes", shipClasses);
     run("ground war", groundWar);
+    run("maps", maps);
     if (failures) { std::printf("%d failure(s)\n", failures); return 1; }
     std::printf("all sim tests passed\n");
     return 0;

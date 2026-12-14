@@ -66,7 +66,12 @@ Project-F4U/
     AI.*                           AI pilots (and the player's autopilot): CAP, dive and torpedo attacks, deck ops
     Ships.cpp                      the ship classes: layouts, turrets, gunnery, torpedoes, ship handling and orders
     Ground.*                       islands (heightfields, reefs, jungle, airfields), troops, vehicles, guns, buildings
-    Mission.*                      carrier missions, island strikes (airfield, close support, shipping), free flight
+    Terrain.cpp  Noise.hpp         shaped islands: coastlines, harbours, reefs, ridges and cones on coarse grids with
+                                   fine windows over the airfields and beaches
+    Maps.*                         the eight maps: islands, fields, garrisons, carrier stations, wind, fleets at anchor
+    Mission.*                      carrier missions, island strikes (airfield, close support, shipping), free flight,
+                                   and custom scenarios with their goals
+    Scenario.*                     the scenario format (text, one thing per line), the built-in examples
   src/game/                 the Godot front end (namespace fd), all C++
     FlightDeck.*            root node: input (keyboard, mouse, gamepad), menu, missions, debrief, command line
     Scene.*                 sky, sun, ocean, clouds, models, animation, debris, particles, wakes, LSO, wires
@@ -77,6 +82,9 @@ Project-F4U/
   src/shared/               front-end code with no engine types: game state, menu state, the camera rig, the
                             sound, and UpdateKit.* (the updaters' version compare, release-feed reader, SHA256SUMS
                             and SHA-256)
+    Editor.*                the scenario editor: chart, palette, properties panel, files; it draws into a list of
+                            shapes, text and images that each front end plays back
+    Menu.cpp                the menu's steps (side, aircraft, map, mission; custom scenarios; the editor)
     Synth.*                 the sound scene: engines, rounds, bursts, hits, cockpit and deck noises placed around
                             the camera (propagation delay, doppler, air absorption), the cockpit and canopy buses
     SynthVoices.*           the voices: a radial engine with its propeller, and one-shot patches (gunshots by
@@ -248,6 +256,10 @@ Command-line options go after `--`:
 |--------|---------|
 | `--mission launch\|qual\|recovery\|damaged\|sortie\|airfield\|cas\|shipping\|free` | start straight into a mission |
 | `--aircraft f4u\|sbd\|a6m\|b5n` | aircraft (default `f4u`) |
+| `--map pacific\|leyte\|truk\|midway\|pearl\|makin\|guadalcanal\|iwojima` | map (default `guadalcanal`) |
+| `--scenario FILE\|example:N` | fly a saved scenario (or built-in example N) |
+| `--editor [--scenario FILE]` | open the scenario editor (on a new scenario for `--map` and `--aircraft`, or on FILE) |
+| `--menu-step 0..4` | open the menu at a step (4: the custom scenarios) |
 | `--autopilot` | let the autopilot fly; press `T` to take over |
 | `--view cockpit\|chase\|orbit\|padlock\|tower\|flyby\|other` | starting view |
 | `--warp SECONDS` | fast-forward the mission before the first frame |
@@ -265,10 +277,12 @@ VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json xvfb-run -a godot --path p
 
 ## Controls
 
-The menu has three steps: pick a **side** (United States Navy or Imperial Japanese Navy), then one of that side's
-**aircraft**, then a **mission**. Up/Down (or the D-pad) chooses, Enter (or Right, gamepad A) goes on, Esc (or Left,
-Backspace, gamepad B) goes back; on the mission, Enter flies it and `A` (gamepad Y) watches the autopilot fly it.
-`--aircraft` on the command line picks the side and aircraft and opens the menu at the missions.
+The menu has four steps: pick a **side** (United States Navy or Imperial Japanese Navy), then one of that side's
+**aircraft**, then a **map**, then a **mission** (a map without an enemy airfield or an invasion leaves those strikes
+out). Up/Down (or the D-pad) chooses, Enter (or Right, gamepad A) goes on, Esc (or Left, Backspace, gamepad B) goes
+back; on the mission, Enter flies it and `A` (gamepad Y) watches the autopilot fly it. Below the sides are
+**Custom scenarios** and the **Scenario editor** (see below). `--aircraft` on the command line picks the side and
+aircraft and opens the menu at the missions.
 
 | | |
 |---|---|
@@ -294,16 +308,78 @@ Backspace, gamepad B) goes back; on the mission, Enter flies it and `A` (gamepad
   * The hook must catch one of the wires. Miss them all and you bolter; go around. A hole in the deck or a
     fouled deck gets you waved off.
 
+## Maps
+
+Eight places, each with its own coastlines, mountains, reefs, harbours and airfields (drawn from a few dozen points per
+island, so the shapes are right and the details are invented), its garrisons, where each navy's carriers stand, the
+trade wind, and the ships at anchor:
+
+| Map | When | Who holds what |
+|-----|------|----------------|
+| Pearl Harbor | 7 December 1941 | Oahu (US): Hickam, Ford Island, Wheeler, Ewa, Kaneohe; Battleship Row in the harbour |
+| Midway Islands | 4 June 1942 | the atoll (US): the airfield on Eastern Island, the base on Sand Island |
+| Guadalcanal | 7 August 1942 | Guadalcanal (Japanese, the Lunga airfield; the Marines land at Red Beach), Savo, Florida and Tulagi |
+| Makin Atoll | 20 November 1943 | Butaritari (Japanese seaplane base, no airfield); the Army lands on the lagoon shore |
+| Micronesia: Truk Lagoon | 17 February 1944 | Truk (Japanese): Eten, Moen and Param fields; the fleet anchorage in the lagoon |
+| Philippine Islands: Leyte Gulf | 20 October 1944 | Leyte and Samar (Japanese): Tacloban and Dulag; the Sixth Army lands |
+| Iwo Jima | 19 February 1945 | Iwo Jima (Japanese): Suribachi, the Motoyama airfields; the Marines land on the black-sand beaches |
+| Pacific Ocean | | open sea: the carrier groups and nothing else |
+
+Big islands are coarse grids (100-200 m) with fine 25 m windows over the airfields and invasion beaches; the
+renderers draw the windows in place of the coarse cells under them.
+
 ## Island missions
 
 * **Airfield strike**: hit the enemy airfield, its parked aircraft, fuel and guns, while its fighters scramble.
-* **Close air support**: Marines are ashore on Kolasa, or the Japanese are counter-attacking the US beachhead on
-  Matanga if you fly a Japanese type. Break the line of bunkers, guns and tanks in front of your troops.
-* **Anti-shipping strike**: a cruiser force with PT boats near the island. Hit the biggest ship you can reach.
+* **Close air support**: the landing on the map's invasion island (the Marines at Guadalcanal and Iwo Jima, the Army
+  at Makin and Leyte), or the Japanese counter-attack on the beachhead if you fly a Japanese type. Break the line of
+  bunkers, guns and tanks in front of your troops.
+* **Anti-shipping strike**: the enemy's ships at anchor where the map has them (Battleship Row, Truk's anchorage),
+  otherwise a cruiser force with PT boats at sea. Hit the biggest ship you can reach.
 
 After an island strike you can land on your own side's island airfield as well as on the carrier. The jungle canopy
 is solid: fly into it and you crash. The troops on the ground fight each other on their own. Only what your side's
 aircraft destroy counts toward the objective.
+
+## Scenarios and the editor
+
+**Scenario editor** on the menu opens a chart of a map (north up) with a palette on the left and the selected thing's
+properties on the right. A scenario is a map, your aircraft and where you start (on your carrier's deck, in the air,
+or on the runway nearest a point), the wind, a time limit, the goals that make it a win, and what is in the battle:
+
+* **Carrier task groups** (a carrier with cruisers, destroyers and optionally a battleship), **surface forces**,
+  single **ships** of any class at sea or at anchor, **PT boats**;
+* **flights** of any type with a job: combat air patrol, strike (the nearest ship to the target X), ground attack,
+  escort (the nearest strike of their side) or fighter sweep; how many, the altitude and the pilots' skill;
+* **ground units** (troops, tanks, trucks, guns, buildings) and **islands** of your own (size, volcanic or coral,
+  airfield, garrison);
+* the map's own garrisons and ships at anchor, on or off;
+* **goals**: sink ships, shoot down aircraft, destroy ground targets, defend the carrier, survive N minutes, land
+  safely. All of them win it; losing your carrier or the time running out ends it.
+
+| | |
+|---|---|
+| Place | `1`-`8` (or the palette) then click the chart; `Shift`-click keeps placing; `X` swaps the side of new things |
+| Select, move | click; drag (a strike's target X drags on its own; `Shift`-drag moves the flight with its target); `Tab` next |
+| Change | `Q`/`E` turn; Up/Down pick a row, Left/Right change it (or click the `<` `>`), Enter edits text |
+| View | wheel zooms at the pointer, right or middle drag (or drag the empty sea) pans, `F` fits, `+`/`-` |
+| File | `Ctrl+S` save, `Ctrl+Z` undo, `Ctrl+D` duplicate, `Delete` remove, `F5` fly it (Esc in flight comes back), `Esc` back to the menu |
+
+**Custom scenarios** on the menu lists the built-in examples and every saved scenario: Enter flies one, `E` edits
+it, `N` starts a new one. Scenarios are text files (`*.scenario`) in `%APPDATA%\FlightDeck\scenarios` on Windows and
+`~/.local/share/FlightDeck/scenarios` on Linux; one line per thing, `key=value` pairs, so they can be read, fixed and
+shared by hand:
+
+```
+flightdeck-scenario version=1
+scenario name="Example: Hailstone" map=truk player=sbd start=air x=26000 z=34000 alt=4300 hdg=225 wind=70 windkts=10 garrisons=1 anchored=1 time=0
+description text="Dawn over Truk. Lead the Dauntlesses through the gap in the reef and put a bomb into the cruisers anchored off Dublon."
+goal kind=sink count=1
+goal kind=land count=1
+item kind=carrier side=usn x=50000 z=60000 hdg=70 kts=22 bb=0 cruisers=1
+item kind=flight side=usn x=26200 z=34300 hdg=225 type=sbd count=5 job=strike alt=4300 skill=0.6 tx=-3600 tz=13600 name="Dauntless"
+item kind=flight side=ijn x=-4000 z=10000 hdg=60 type=a6m count=4 job=cap alt=3000 skill=0.55 name="Shotai"
+```
 
 ## The damage model
 

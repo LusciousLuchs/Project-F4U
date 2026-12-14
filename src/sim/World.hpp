@@ -57,6 +57,7 @@ struct Ship {
     ShipClass cls = ShipClass::Essex; HullType hull = HullType::CV;
     V3 pos{}; float heading = 0, speed = 0, targetSpeed = 0;
     V3 posErr{};   // rounding carried between steps (see advance)
+    float shoalTimer = 0, shoalTurn = 0; bool shoalSlow = false;   // the navigator's last look ahead (steerShip)
     float pitch = 0, roll = 0, heave = 0, phase = 0;
     float length = 250, beam = 28, deckY = 17, draft = 9;
     float deckAft = -130, deckFwd = 128, deckHalfW = 16;   // flight deck (carrier)

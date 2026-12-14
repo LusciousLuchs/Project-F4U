@@ -20,7 +20,7 @@ std::string u8(const fs::path& p) { const auto s = p.u8string(); return std::str
 
 constexpr float kPalW = 200, kPanW = 340, kTopH = 34, kBotH = 26, kRowH = 24;
 constexpr uint32_t kInk = edColor(232, 230, 220), kDim = edColor(160, 160, 150), kHi = edColor(255, 214, 120);
-constexpr uint32_t kPanel = edColor(16, 20, 26, 235), kBar = edColor(10, 12, 16, 240);
+constexpr uint32_t kPanel = edColor(16, 20, 26), kBar = edColor(10, 12, 16);
 constexpr uint32_t kUSN = edColor(110, 170, 255), kIJN = edColor(240, 95, 80);
 
 uint32_t sideColor(Nation n, int a = 255) {
@@ -188,11 +188,27 @@ bool Editor::save() {
     return true;
 }
 
+// The view that shows everything: the map's islands, both carrier stations, the scenario's forces and your start.
 void Editor::fit() {
-    const float half = mapDef(sc_.map).half;
+    const MapDef& md = mapDef(sc_.map);
+    float x0 = 1e30f, x1 = -1e30f, z0 = 1e30f, z1 = -1e30f;
+    auto add = [&](float x, float z, float r) { x0 = std::min(x0, x - r); x1 = std::max(x1, x + r); z0 = std::min(z0, z - r); z1 = std::max(z1, z + r); };
+    for (const MapIsland& mi : md.islands) {
+        // the land, not the sea around it: the shapes' points and ellipses
+        for (const LandShape& sh : mi.spec.shapes) {
+            if (sh.role != ShapeRole::Land) continue;
+            for (const V3& p : sh.pts) add(p.x, p.z, sh.width);
+            if (sh.pts.empty()) add(sh.c.x, sh.c.z, std::max(sh.rx, sh.rz));
+        }
+        add(mi.spec.center.x, mi.spec.center.z, 2000);
+    }
+    for (int s = 0; s < 2; ++s) add(md.station[s].x, md.station[s].z, 5000);
+    for (const ScItem& it : sc_.items) add(it.pos.x, it.pos.z, it.kind == ScKind::Island ? it.size : 3000);
+    if (sc_.start != StartKind::Deck) add(sc_.startPos.x, sc_.startPos.z, 3000);
+    if (x0 > x1) { x0 = z0 = -md.half; x1 = z1 = md.half; }
     const float w = std::max(100.0f, mapX1_ - mapX0_), h = std::max(100.0f, mapY1_ - mapY0_);
-    scale_ = std::min(w, h) / (2.2f * half);
-    viewX_ = 0; viewZ_ = 0;
+    scale_ = std::min(w / std::max(z1 - z0, 4000.0f), h / std::max(x1 - x0, 4000.0f)) * 0.85f;
+    viewX_ = (x0 + x1) * 0.5f; viewZ_ = (z0 + z1) * 0.5f;
     img1Valid_ = false; settle_ = 0;
 }
 
@@ -219,6 +235,9 @@ void Editor::renderChart(EdImage& img, int w, int h, float xTop, float zLeft, fl
             if (isl) {
                 hv = isl->heightAt(x, z);
                 if (px < w && py < h) surf[size_t(py) * size_t(w) + size_t(px)] = uint8_t(isl->surfaceAt(x, z));
+                // the sea: the deepest of the grids there (a detail window's offshore edge is shallower than its coarse grid)
+                if (hv <= 0)
+                    for (const Island& o : world_.islands) if (o.inside(x, z)) hv = std::min(hv, o.heightAt(x, z));
             }
             hs[size_t(py) * size_t(w + 1) + size_t(px)] = hv;
         }

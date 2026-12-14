@@ -294,9 +294,13 @@ int World::addPtBoats(Nation side, int count, V3 center, float radius) {
         char nm[48];
         if (side == Nation::USN) std::snprintf(nm, sizeof nm, "PT-%d", 150 + int(rng.uniform() * 220));
         else std::snprintf(nm, sizeof nm, "IJN Gyoraitei %d", 400 + int(rng.uniform() * 300));
-        const float a = rng.range(0, 2 * kPi);
-        const int id = addShip(side == Nation::USN ? ShipClass::ElcoPT : ShipClass::T14, nm,
-                               center + V3{std::cos(a), 0, std::sin(a)} * (radius * rng.range(0.3f, 0.9f)), rng.range(-kPi, kPi), 12);
+        V3 at = center;
+        for (int tries = 0; tries < 24; ++tries) {   // in water deep enough for her
+            const float a = rng.range(0, 2 * kPi);
+            at = center + V3{std::cos(a), 0, std::sin(a)} * (radius * rng.range(0.3f, 0.9f));
+            if (islands.empty() || groundHeight(at.x, at.z) < -4.0f) break;
+        }
+        const int id = addShip(side == Nation::USN ? ShipClass::ElcoPT : ShipClass::T14, nm, at, rng.range(-kPi, kPi), 12);
         Ship& s = ships[size_t(id)];
         s.order = ShipOrder::Patrol; s.patrolCenter = center; s.patrolRadius = radius;
         if (first < 0) first = id;
@@ -351,8 +355,11 @@ void World::steerShip(Ship& s, float dt) {
     }
     case ShipOrder::Patrol: {
         if (len(s.station - s.patrolCenter) > s.patrolRadius || s.orderTimer <= 0 || len(s.station - s.pos) < 250) {
-            const float a = rng.range(0, 2 * kPi), r = s.patrolRadius * std::sqrt(rng.uniform());
-            s.station = s.patrolCenter + V3{std::cos(a) * r, 0, std::sin(a) * r};
+            for (int tries = 0; tries < 12; ++tries) {   // a station in open water
+                const float a = rng.range(0, 2 * kPi), r = s.patrolRadius * std::sqrt(rng.uniform());
+                s.station = s.patrolCenter + V3{std::cos(a) * r, 0, std::sin(a) * r};
+                if (islands.empty() || groundHeight(s.station.x, s.station.z) < -s.draft - 3.0f) break;
+            }
             s.orderTimer = pt ? 90.0f : 400.0f;
         }
         const V3 to = s.station - s.pos;
@@ -426,22 +433,30 @@ void World::steerShip(Ship& s, float dt) {
         }
         if (attacked) { s.weave += dt; desHdg += 0.6f * std::sin(s.weave * 0.8f); desSpd = s.maxSpeed; }
     }
-    // shoal water: whatever the order, turn away from a reef or an island ahead (the navigator's job)
-    if (!islands.empty()) {
-        const V3 f{std::cos(s.heading), 0, std::sin(s.heading)};
-        const float look = std::max(600.0f, s.length * 4.0f);
-        for (float k : {0.5f, 1.0f}) {
-            const V3 q = s.pos + f * (look * k);
-            if (groundHeight(q.x, q.z) > -s.draft - 2.0f) {
-                const int il = [&] { for (const Island& isl : islands) if (isl.inside(q.x, q.z)) return isl.id; return -1; }();
-                if (il >= 0) {
-                    const V3 away = s.pos - islands[size_t(il)].center;
-                    desHdg = std::atan2(away.z, away.x);
-                    desSpd = std::min(desSpd, s.maxSpeed * 0.5f);
+    // shoal water: whatever the order, steer clear of a reef or a shore ahead (the navigator's job). Twice a second:
+    // the nearest heading to the one wanted whose track is deep water for the next few ship-lengths.
+    if (!islands.empty() && (s.speed > 0.5f || s.targetSpeed > 0.5f)) {
+        s.shoalTimer -= dt;
+        if (s.shoalTimer <= 0) {
+            s.shoalTimer = 0.5f;
+            const float look = std::max(600.0f, s.length * 4.0f);
+            auto clear = [&](float hdg) {
+                const V3 f{std::cos(hdg), 0, std::sin(hdg)};
+                for (float k : {0.3f, 0.65f, 1.0f}) {
+                    const V3 q = s.pos + f * (look * k);
+                    if (groundHeight(q.x, q.z) > -s.draft - 2.0f) return false;
                 }
-                break;
+                return true;
+            };
+            s.shoalTurn = 0; s.shoalSlow = false;
+            if (!clear(desHdg)) {
+                s.shoalSlow = true;
+                s.shoalTurn = kPi;
+                for (float o : {30.0f, -30.0f, 60.0f, -60.0f, 90.0f, -90.0f, 120.0f, -120.0f, 150.0f, -150.0f})
+                    if (clear(desHdg + o * kDeg)) { s.shoalTurn = o * kDeg; break; }
             }
         }
+        if (s.shoalSlow) { desHdg += s.shoalTurn; desSpd = std::min(desSpd, s.maxSpeed * 0.5f); }
     }
     s.targetHeading = desHdg;
     if (s.order != ShipOrder::Steady) s.targetSpeed = std::min(desSpd, s.maxSpeed);

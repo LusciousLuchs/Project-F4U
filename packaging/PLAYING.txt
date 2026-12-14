@@ -5,8 +5,18 @@ Fly the Vought F4U-1D Corsair and Douglas SBD-5 Dauntless off USS Coral Strait, 
 Nakajima B5N2 Kate off IJN Amagumo. Take off, fly the mission, and get back aboard.
 
 Start FlightDeck.exe. On the menu, pick a side (US Navy or Japanese Navy), then one of that side's aircraft, then a
-mission: Up/Down to choose, Enter to go on, Esc to go back. On the mission, Enter flies it and A watches the
-autopilot fly it. F9 shows the controls in flight.
+map (Pearl Harbor, Midway, Guadalcanal, Makin, Truk, Leyte Gulf, Iwo Jima or the open Pacific), then a mission:
+Up/Down to choose, Enter to go on, Esc to go back. On the mission, Enter flies it and A watches the autopilot fly it.
+F9 shows the controls in flight.
+
+SCENARIOS AND THE EDITOR
+  "Scenario editor" on the menu makes your own battle: number keys 1-8 pick what to place (carrier task group,
+  surface force, ship, PT boats, flight, ground units, island, your start), a click puts it on the chart, a drag
+  moves it, Q/E turn it, Delete removes it. The panel on the right sets what is selected (arrow keys or clicks),
+  or with nothing selected the scenario itself: name, map, your aircraft and start, wind, time limit and goals.
+  Ctrl+S saves, Ctrl+Z undoes, F5 flies it. "Custom scenarios" lists the examples and what you have saved
+  (Enter flies, E edits, N starts a new one). Saved scenarios are text files in
+  %APPDATA%\FlightDeck\scenarios (Linux: ~/.local/share/FlightDeck/scenarios).
 
 ESSENTIAL CONTROLS
   W/S A/D or arrows   stick            Q/E      rudder          Shift/Ctrl  throttle (1-9, 0 = 10-100 %)
