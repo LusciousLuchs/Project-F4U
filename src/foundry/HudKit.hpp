@@ -3,6 +3,7 @@
 // Hud.cpp is shared in substance with the Godot front end. Color and Vector2 here are small value types with the
 // few members the HUD uses (they are not the engine's: those live in foundry::compat).
 #include "GameState.hpp"
+#include "Editor.hpp"
 
 #include <cmath>
 #include <vector>
@@ -54,6 +55,8 @@ public:
     void roundRect(float x, float y, float w, float h, float radius, Color c);
     void triangle(Vector2 a, Vector2 b, Vector2 c, Color k);
     void gradientV(float x, float y, float w, float h, Color top, Color bottom);
+    // An editor image (uploaded again when its version changes): the part u0..u1, v0..v1 of it into the box.
+    void image(int slot, const EdImage& img, float x, float y, float w, float h, float u0, float v0, float u1, float v1);
     // Godot's draw_arc: angles in radians (0 = +x, clockwise on screen), `width` pixels wide.
     void draw_arc(Vector2 c, float r, float a0, float a1, int segments, Color k, float width);
     Vector2 screen() const { return {w_, h_}; }

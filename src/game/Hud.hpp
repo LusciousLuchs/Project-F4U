@@ -7,6 +7,7 @@
 #include <godot_cpp/classes/control.hpp>
 #include <godot_cpp/classes/font.hpp>
 #include <godot_cpp/classes/style_box_flat.hpp>
+#include <godot_cpp/classes/image_texture.hpp>
 
 namespace fd {
 
@@ -32,12 +33,16 @@ public:
     void roundRect(float x, float y, float w, float h, float radius, godot::Color c);
     void triangle(godot::Vector2 a, godot::Vector2 b, godot::Vector2 c, godot::Color k);
     void gradientV(float x, float y, float w, float h, godot::Color top, godot::Color bottom);
+    // An editor image (uploaded again when its version changes): the part u0..u1, v0..v1 of it into the box.
+    void image(int slot, const EdImage& img, float x, float y, float w, float h, float u0, float v0, float u1, float v1);
     godot::Vector2 screen() const { return get_size(); }
 
 private:
     const Game* game_ = nullptr;
     godot::Ref<godot::Font> font_;
     godot::Ref<godot::StyleBoxFlat> box_;
+    godot::Ref<godot::ImageTexture> edTex_[2];
+    uint32_t edVer_[2] = {0, 0};
 };
 
 }  // namespace fd

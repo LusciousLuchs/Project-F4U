@@ -6,7 +6,9 @@
 
 namespace pac {
 
-enum class Surface : uint8_t { Water, Reef, Sand, Grass, Jungle, Runway, Road, Rock, Camp };
+enum class Surface : uint8_t { Water, Reef, Sand, Grass, Jungle, Runway, Road, Rock, Camp,
+                               Ash,     // volcanic ash and black sand (Iwo Jima)
+                               Farm };  // cane, pineapple and rice fields (Oahu, Leyte)
 
 // A runway: from `a` (the take-off end, into the wind) to `b`. Coral, rolled hard, at elevation `elev`.
 struct Runway { V3 a{}, b{}; float halfWidth = 30; float heading = 0; float elev = 4; };
@@ -16,7 +18,10 @@ struct Revetment { V3 pos{}; float heading = 0; };
 struct Island {
     int id = 0; std::string name; Nation owner = Nation::IJN;
     V3 center{}; float half = 4000; int n = 0; float cell = 25;
-    int style = 0;                           // 0 volcanic (a ridge, jungle), 1 low coral island (flat, palms)
+    int style = 0;                           // 0 volcanic (a ridge, jungle), 1 low coral island (flat, palms),
+                                             // 2 volcanic ash (bare, scrub), 3 high island with farmland on the plains
+    bool detail = false;                     // a fine-grained window into a bigger island (drawn instead of its cells)
+    std::vector<uint8_t> hidden;             // per grid point (empty: none): covered by a detail window, not drawn
     std::vector<float> h;                    // n*n, metres above sea level (negative: the reef flat and lagoon)
     std::vector<uint8_t> surf;               // Surface
     std::vector<uint8_t> canopy;             // tree height, metres (0: open)
@@ -32,8 +37,49 @@ struct Island {
     float canopyAt(float x, float z) const;
     V3 normalAt(float x, float z) const;
     int index(float x, float z) const;       // the nearest cell, -1 outside
+    // A grid square (ix..ix+1, iz..iz+1) that a detail window draws instead.
+    bool hiddenQuad(int ix, int iz) const {
+        if (hidden.empty()) return false;
+        const size_t i = size_t(iz * n + ix);
+        return hidden[i] && hidden[i + 1] && hidden[i + size_t(n)] && hidden[i + size_t(n) + 1];
+    }
+    float x0() const { return center.x - half; }
+    float z0() const { return center.z - half; }
 };
 void generateIsland(Island& isl, uint64_t seed, bool airfield);
+
+// ---------------- shaped islands (the historical maps) ----------------
+// An island described by its outline: polygons, strips (a polyline with a half-width: an atoll's islets, a reef, a
+// mountain range) and ellipses. Land shapes make the coast, Water shapes cut harbours and lagoons into it, Reef shapes
+// lay coral just under the surface, Hill and Cone shapes raise the ground.
+enum class ShapeRole : uint8_t { Land, Water, Reef, Hill, Cone };
+struct LandShape {
+    ShapeRole role = ShapeRole::Land;
+    std::vector<V3> pts;            // polygon (width 0, closed) or polyline (width > 0); world x/z, metres
+    float width = 0;                // polyline: half-width
+    V3 c{}; float rx = 0, rz = 0, rot = 0;   // ellipse (no pts): centre, semi-axes (rx along heading `rot`)
+    float h = 0;                    // Hill/Cone: peak height; Water: depth (default 14 m)
+    float scale = 0;                // Hill on a polygon: how far inside it reaches its peak (default 2 km)
+    bool top = false;               // Land: stands in the harbour or lagoon that Water shapes cut (Ford Island, an atoll's islets)
+};
+// An airfield: a runway along `heading` (take-off toward it), the camp to one side (+1 right, -1 left), revetments.
+struct FieldSpec { V3 c{}; float heading = 0, length = 1300, elev = 0; int campSide = 1; bool main = true; };
+struct IslandSpec {
+    std::string name; Nation owner = Nation::IJN; int style = 0;
+    V3 center{}; float half = 4000, cell = 25;
+    std::vector<LandShape> shapes;
+    std::vector<FieldSpec> fields;
+    float rough = 1;                // coastline wobble (1: a few hundred metres)
+    float fringe = -1;              // fringing reef width (-1: by style)
+    float trees = 1;                // how much of a coral island is under palms and scrub (the rest open sand and grass)
+    bool hasBeach = false; V3 beach{}; float beachHeading = 0;   // the invasion beach and the way inland
+    bool hasCamp = false; V3 camp{};
+    struct Window { V3 center; float half, cell; };
+    std::vector<Window> detail;     // fine 25 m windows (airfields, beaches) in a coarse grid
+};
+// Builds the grids of a shaped island: the detail windows first, then the whole island (so that the detail answers
+// height queries where it exists). Every grid carries the spec's name, owner and style.
+std::vector<Island> generateShaped(const IslandSpec& spec, uint64_t seed);
 
 // ---------------- ground units ----------------
 enum class UnitType : uint8_t {

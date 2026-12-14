@@ -107,7 +107,12 @@ void updateCamera(CameraState& cam, const World& w, float dt, const PointerState
     case View::Tower: {
         // near the ship: the LSO platform on the port quarter; further out: the island's flag bridge
         const int home = w.homeCarrier(*pl);
-        const Ship& cv = w.ships[size_t(home >= 0 ? home : w.carrier)];
+        if (w.ships.empty()) {   // no ship to stand on (a scenario without one): a tower beside the flight path
+            cam.eye = pl->pos + V3{-350, 0, 250}; cam.eye.y = std::max(30.0f, pl->pos.y * 0.5f);
+            cam.fwd = norm(pl->pos - cam.eye); cam.up = worldUp; cam.fovy = 25;
+            break;
+        }
+        const Ship& cv = w.ships[size_t(home >= 0 ? home : std::min(w.carrier, int(w.ships.size()) - 1))];
         const bool near = len(pl->pos - cv.pos) < 3500;
         cam.eye = cv.toWorld(near ? V3{cv.deckAft + 13, cv.deckY + 1.2f, -cv.deckHalfW - 1.0f} : V3{cv.island.lo.x + 14, cv.island.hi.y + 4, cv.island.lo.z});
         cam.fwd = norm(pl->pos - cam.eye); cam.up = worldUp;

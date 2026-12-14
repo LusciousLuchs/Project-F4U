@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <cstdio>
 #include "AI.hpp"
+#include "Noise.hpp"
 
 namespace pac {
 
@@ -35,26 +36,7 @@ const UnitDef& unitDef(UnitType t) {
     return d[int(t) < int(UnitType::COUNT) ? int(t) : 0];
 }
 
-// ---------------- noise ----------------
-namespace {
-uint32_t hash3(int x, int z, uint32_t seed) {
-    uint32_t h = uint32_t(x) * 374761393u + uint32_t(z) * 668265263u + seed * 2246822519u;
-    h = (h ^ (h >> 13)) * 1274126177u;
-    return h ^ (h >> 16);
-}
-float vnoise(float x, float z, uint32_t seed) {
-    const int xi = int(std::floor(x)), zi = int(std::floor(z));
-    const float fx = x - float(xi), fz = z - float(zi);
-    auto v = [&](int a, int b) { return float(hash3(xi + a, zi + b, seed) & 0xFFFFFF) / float(0xFFFFFF); };
-    const float u = fx * fx * (3 - 2 * fx), w = fz * fz * (3 - 2 * fz);
-    return lerpf(lerpf(v(0, 0), v(1, 0), u), lerpf(v(0, 1), v(1, 1), u), w);
-}
-float fbm(float x, float z, uint32_t seed, int oct = 4) {
-    float a = 0, amp = 0.5f, tot = 0;
-    for (int i = 0; i < oct; ++i) { a += amp * vnoise(x, z, seed + uint32_t(i) * 101u); tot += amp; x *= 2.03f; z *= 2.03f; amp *= 0.5f; }
-    return a / tot;
-}
-}  // namespace
+using namespace noise;
 
 // ---------------- island queries ----------------
 int Island::index(float x, float z) const {
@@ -211,6 +193,18 @@ int World::addIsland(const std::string& name, Nation owner, V3 center, float hal
     return int(islands.size()) - 1;
 }
 
+int World::addIslandGrids(std::vector<Island> grids) {
+    const int first = int(islands.size());
+    int home = -1, withRunway = -1;
+    for (Island& isl : grids) {
+        isl.id = int(islands.size());
+        if (home < 0 && !isl.revetments.empty()) home = isl.id;
+        if (withRunway < 0 && !isl.runways.empty()) withRunway = isl.id;
+        islands.push_back(std::move(isl));
+    }
+    return home >= 0 ? home : withRunway >= 0 ? withRunway : first;
+}
+
 int World::addUnit(UnitType t, V3 pos, float heading, int island) {
     GroundUnit u;
     u.id = int(units.size()); u.type = t; u.side = unitDef(t).side; u.island = island;
@@ -245,34 +239,61 @@ static void squad(World& w, UnitType t, V3 at, float heading, int island, int si
     }
 }
 
+void World::addSquad(UnitType t, V3 at, float heading, int island, int size, const std::vector<V3>& path, bool loop) {
+    squad(*this, t, at, heading, island, size, path, loop);
+}
+
 // The island's garrison: AA around the airfield, aircraft in the revetments, buildings in the camp, trucks on the
 // roads, tanks, and infantry in the camp and dug in behind the beach.
 void World::garrison(int il, uint64_t seed, int infantry, int trucks, int tanks, int parked, bool aa) {
     Island& isl = islands[size_t(il)];
     Rng r(seed);
     const bool us = isl.owner == Nation::USN;
-    const V3 f{1, 0, 0};
-    const V3 rr{0, 0, 1};
+    // the layout follows the runway (along f, the camp to one side of rr)
+    const V3 f = isl.runways.empty() ? V3{std::cos(isl.beachHeading), 0, std::sin(isl.beachHeading)} : norm(V3{isl.runways[0].b.x - isl.runways[0].a.x, 0, isl.runways[0].b.z - isl.runways[0].a.z});
+    const V3 rr{-f.z, 0, f.x};
     const V3 campC = isl.camp;
+    // everything goes on dry land (a small island's reef and lagoon are close everywhere): moved ashore, or left out
+    auto dry = [&](V3 p, bool& ok) {
+        ok = true;
+        if (groundHeight(p.x, p.z) > 0.8f) return p;
+        for (float rad = 15; rad <= 300; rad += 15)
+            for (int k = 0; k < 12; ++k) {
+                const V3 q{p.x + std::cos(float(k) * kPi / 6) * rad, 0, p.z + std::sin(float(k) * kPi / 6) * rad};
+                if (groundHeight(q.x, q.z) > 0.8f && !isRunway(q.x, q.z)) return q;
+            }
+        ok = false;
+        return p;
+    };
+    auto put = [&](UnitType t, V3 p, float hdg, int island) {
+        bool ok; const V3 q = dry(p, ok);
+        return ok ? addUnit(t, q, hdg, island) : -1;
+    };
     const float side = isl.runways.empty() ? 1.0f : (dot(campC - (isl.runways[0].a + isl.runways[0].b) * 0.5f, rr) > 0 ? 1.0f : -1.0f);
     // buildings
     if (us) {
-        for (int k = 0; k < 4; ++k) addUnit(UnitType::Quonset, campC + f * (-180.0f + 70.0f * float(k)) + rr * (side * 60.0f), 0, il);
-        for (int k = 0; k < 10; ++k) addUnit(UnitType::Tent, campC + f * (-150.0f + 32.0f * float(k)) + rr * (side * (120.0f + 18.0f * float(k % 2))), 0, il);
-        addUnit(UnitType::TowerUS, campC + f * 120.0f + rr * (side * -40.0f), 0, il);
-        for (int k = 0; k < 2; ++k) { const int id = addUnit(UnitType::FuelDump, campC + f * (200.0f + 40.0f * float(k)) + rr * (side * 80.0f), 0, il); units[size_t(id)].side = Nation::USN; }
+        for (int k = 0; k < 4; ++k) put(UnitType::Quonset, campC + f * (-180.0f + 70.0f * float(k)) + rr * (side * 60.0f), 0, il);
+        for (int k = 0; k < 10; ++k) put(UnitType::Tent, campC + f * (-150.0f + 32.0f * float(k)) + rr * (side * (120.0f + 18.0f * float(k % 2))), 0, il);
+        put(UnitType::TowerUS, campC + f * 120.0f + rr * (side * -40.0f), 0, il);
+        for (int k = 0; k < 2; ++k) { const int id = put(UnitType::FuelDump, campC + f * (200.0f + 40.0f * float(k)) + rr * (side * 80.0f), 0, il); if (id >= 0) units[size_t(id)].side = Nation::USN; }
     } else {
-        for (int k = 0; k < 2; ++k) addUnit(UnitType::HangarIJN, campC + f * (-140.0f + 120.0f * float(k)) + rr * (side * -10.0f), 0, il);
-        for (int k = 0; k < 3; ++k) addUnit(UnitType::BarracksIJN, campC + f * (-120.0f + 70.0f * float(k)) + rr * (side * 90.0f), 0, il);
-        for (int k = 0; k < 2; ++k) addUnit(UnitType::FuelDump, campC + f * (160.0f + 40.0f * float(k)) + rr * (side * 70.0f), 0, il);
+        for (int k = 0; k < 2; ++k) put(UnitType::HangarIJN, campC + f * (-140.0f + 120.0f * float(k)) + rr * (side * -10.0f), 0, il);
+        for (int k = 0; k < 3; ++k) put(UnitType::BarracksIJN, campC + f * (-120.0f + 70.0f * float(k)) + rr * (side * 90.0f), 0, il);
+        for (int k = 0; k < 2; ++k) put(UnitType::FuelDump, campC + f * (160.0f + 40.0f * float(k)) + rr * (side * 70.0f), 0, il);
     }
     // AA: Bofors, quad .50s and 90mm round a US field; 25mm triples and 12.7cm twins round a Japanese one
     if (aa && !isl.runways.empty()) {
         const Runway& rw = isl.runways[0];
         const V3 ends[6] = {rw.a + rr * 80.0f, rw.a - rr * 80.0f, rw.b + rr * 80.0f, rw.b - rr * 80.0f, campC + f * 260.0f, campC - f * 260.0f};
-        for (int k = 0; k < 6; ++k) addUnit(us ? (k < 3 ? UnitType::AABofors : UnitType::AAM45) : UnitType::AAType96, ends[k], 0, il);
-        for (int k = 0; k < 2; ++k) addUnit(us ? UnitType::AA90mm : UnitType::AAType89, campC + rr * (side * 260.0f) + f * (k ? 150.0f : -150.0f), 0, il);
-        addUnit(us ? UnitType::AAM45 : UnitType::AAType96, isl.beach + rr * (side * 120.0f), 0, il);
+        for (int k = 0; k < 6; ++k) put(us ? (k < 3 ? UnitType::AABofors : UnitType::AAM45) : UnitType::AAType96, ends[k], 0, il);
+        for (int k = 0; k < 2; ++k) put(us ? UnitType::AA90mm : UnitType::AAType89, campC + rr * (side * 260.0f) + f * (k ? 150.0f : -150.0f), 0, il);
+        put(us ? UnitType::AAM45 : UnitType::AAType96, isl.beach + rr * (side * 120.0f), 0, il);
+    } else if (aa) {   // no airfield: guns round the camp
+        for (int k = 0; k < 5; ++k) {
+            const float a = float(k) * 2 * kPi / 5;
+            put(us ? (k % 2 ? UnitType::AAM45 : UnitType::AABofors) : (k == 0 ? UnitType::AAType89 : UnitType::AAType96),
+                campC + f * (std::cos(a) * 280.0f) + rr * (std::sin(a) * 280.0f), 0, il);
+        }
     }
     // aircraft in the revetments
     for (int k = 0; k < parked && k < int(isl.revetments.size()); ++k) {
@@ -288,12 +309,13 @@ void World::garrison(int il, uint64_t seed, int infantry, int trucks, int tanks,
     for (int k = 0; k < trucks && !isl.roads.empty(); ++k) {
         const auto& road = isl.roads[size_t(k % int(isl.roads.size()))];
         const size_t at = size_t(r.uniform() * float(road.size() - 1));
-        const int id = addUnit(us ? UnitType::TruckCCKW : UnitType::TruckType94, road[at], 0, il);
+        const int id = put(us ? UnitType::TruckCCKW : UnitType::TruckType94, road[at], 0, il);
+        if (id < 0) continue;
         GroundUnit& u = units[size_t(id)];
         u.path = road; u.pathIdx = int((at + 1) % road.size()); u.loop = true;
         if (k % int(isl.roads.size()) == 0) { u.path.insert(u.path.end(), road.rbegin() + 1, road.rend()); }   // out and back on the beach road
     }
-    for (int k = 0; k < tanks; ++k) addUnit(us ? UnitType::TankM4A2 : UnitType::TankHaGo, campC + f * (-60.0f + 25.0f * float(k)) + rr * (side * -70.0f), 0, il);
+    for (int k = 0; k < tanks; ++k) put(us ? UnitType::TankM4A2 : UnitType::TankHaGo, campC + f * (-60.0f + 25.0f * float(k)) + rr * (side * -70.0f), 0, il);
     // infantry: a third in the camp, the rest dug in behind the beach (with bunkers on a Japanese island)
     const int squads = std::max(1, infantry / 8);
     const float inland = isl.beachHeading;
@@ -304,9 +326,10 @@ void World::garrison(int il, uint64_t seed, int infantry, int trucks, int tanks,
                            : isl.beach + inl * r.range(90, 160) + along * r.range(-420, 420);
         std::vector<V3> path;
         if (camp) for (int k = 0; k < 4; ++k) path.push_back(campC + f * r.range(-250, 250) + rr * (side * r.range(100, 300)));
-        squad(*this, us ? UnitType::Marine : UnitType::IJASoldier, at, inland + kPi, il, 8, path, true);
+        bool ok; const V3 dat = dry(at, ok);
+        if (ok) squad(*this, us ? UnitType::Marine : UnitType::IJASoldier, dat, inland + kPi, il, 8, path, true);
     }
-    if (!us) for (int k = 0; k < 6; ++k) addUnit(UnitType::BunkerIJN, isl.beach + inl * r.range(60, 110) + along * (-450.0f + 180.0f * float(k)), inland + kPi, il);
+    if (!us) for (int k = 0; k < 6; ++k) put(UnitType::BunkerIJN, isl.beach + inl * r.range(60, 110) + along * (-450.0f + 180.0f * float(k)), inland + kPi, il);
 }
 
 // A landing force coming ashore over the beach and pushing inland toward the airfield.
@@ -321,15 +344,18 @@ void World::landingForce(int il, Nation side, uint64_t seed, int infantry, int t
         const V3 at = isl.beach + inl * r.range(5, 40) + along * r.range(-480, 480);
         std::vector<V3> path;
         for (int k = 1; k <= 4; ++k) path.push_back(lerp(at, goal + along * r.range(-200, 200), float(k) / 4.0f));
+        if (groundHeight(at.x, at.z) <= 0.3f) continue;
         squad(*this, us ? UnitType::Marine : UnitType::IJASoldier, at, isl.beachHeading, il, 8, path, false);
     }
     for (int k = 0; k < tanks; ++k) {
         const V3 at = isl.beach + inl * 20.0f + along * (-300.0f + 600.0f * float(k) / std::max(1, tanks - 1));
+        if (groundHeight(at.x, at.z) <= 0.3f) continue;
         const int id = addUnit(us ? UnitType::TankM4A2 : UnitType::TankHaGo, at, isl.beachHeading, il);
         units[size_t(id)].path = {at + inl * 400.0f, lerp(at, goal, 0.6f), goal};
     }
     for (int k = 0; k < trucks; ++k) {
         const V3 at = isl.beach + inl * 10.0f + along * r.range(-200, 200);
+        if (groundHeight(at.x, at.z) <= 0.3f) continue;
         const int id = addUnit(us ? UnitType::TruckCCKW : UnitType::TruckType94, at, isl.beachHeading, il);
         units[size_t(id)].path = {at + inl * 150.0f, at + inl * 150.0f + along * 200.0f, at + inl * 20.0f + along * 200.0f, at};
         units[size_t(id)].loop = true;

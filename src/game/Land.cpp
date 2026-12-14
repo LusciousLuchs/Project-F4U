@@ -71,6 +71,8 @@ Color surfaceColor(Surface s, float jitter) {
     case Surface::Road: c = Color(0.74f, 0.69f, 0.56f); break;
     case Surface::Rock: c = Color(0.42f, 0.40f, 0.36f); break;
     case Surface::Camp: c = Color(0.56f, 0.51f, 0.38f); break;
+    case Surface::Ash: c = Color(0.25f, 0.23f, 0.22f); break;       // black volcanic sand and ash
+    case Surface::Farm: c = Color(0.52f, 0.60f, 0.28f); break;      // cane and rice
     default: c = Color(0.3f, 0.3f, 0.3f); break;
     }
     return c * (0.9f + 0.2f * jitter);
@@ -168,10 +170,34 @@ IslandView Scene::makeIslandView(const Island& isl) {
             const float h00 = isl.h[size_t(iz * n + ix)], h10 = isl.h[size_t(iz * n + ix + 1)];
             const float h01 = isl.h[size_t((iz + 1) * n + ix)], h11 = isl.h[size_t((iz + 1) * n + ix + 1)];
             if (std::max(std::max(h00, h10), std::max(h01, h11)) < -0.4f) continue;   // under the (opaque) sea
+            if (isl.hiddenQuad(ix, iz)) continue;                                    // a detail window draws it
             // grid x (sim north) runs to Godot -Z, grid z (east) to +X: (00, 10, 11) is clockwise from above
             const int a = vert(ix, iz), b = vert(ix, iz + 1), c = vert(ix + 1, iz + 1), d = vert(ix + 1, iz);
             I.push_back(a); I.push_back(d); I.push_back(c);
             I.push_back(a); I.push_back(c); I.push_back(b);
+        }
+    // on a coarse grid a cell is wider than the runway: lay the strip over the ground in 40 m pieces
+    if (isl.cell > 30)
+        for (const Runway& rw : isl.runways) {
+            const V3 f = norm(V3{rw.b.x - rw.a.x, 0, rw.b.z - rw.a.z}), r{-f.z, 0, f.x};
+            const float L = len(V3{rw.b.x - rw.a.x, 0, rw.b.z - rw.a.z});
+            const int segs = std::max(1, int(L / 40.0f));
+            auto at = [&](float t, float side) {
+                const V3 p = rw.a + f * t + r * (side * rw.halfWidth);
+                P.push_back(G(V3{p.x - isl.center.x, isl.heightAt(p.x, p.z) + 0.35f, p.z - isl.center.z}));
+                N.push_back(Vector3(0, 1, 0));
+                return int(P.size()) - 1;
+            };
+            for (int k = 0; k < segs; ++k) {
+                const float t0 = L * float(k) / float(segs), t1 = L * float(k + 1) / float(segs);
+                const Color c = surfaceColor(Surface::Runway, hashf(k, isl.id, 31));
+                const int a = at(t0, -1), b = at(t1, -1), cc = at(t1, 1), d = at(t0, 1);
+                for (int q = 0; q < 4; ++q) K.push_back(c);
+                // wound like the terrain's squares (a, d, c above: their cross product points down in Godot's frame)
+                const Vector3 e1 = P[b] - P[a], e2 = P[cc] - P[a];
+                if (e1.cross(e2).y < 0) { I.push_back(a); I.push_back(b); I.push_back(cc); I.push_back(a); I.push_back(cc); I.push_back(d); }
+                else { I.push_back(a); I.push_back(cc); I.push_back(b); I.push_back(a); I.push_back(d); I.push_back(cc); }
+            }
         }
     if (!I.is_empty()) {
         Array arr; arr.resize(Mesh::ARRAY_MAX);
@@ -209,7 +235,7 @@ IslandView Scene::makeIslandView(const Island& isl) {
             return cid[size_t(i)];
         };
         auto sq = [&](int ix, int iz) {
-            return ix >= 0 && iz >= 0 && ix < n - 1 && iz < n - 1 && jungle(isl, iz * n + ix) && jungle(isl, iz * n + ix + 1) &&
+            return ix >= 0 && iz >= 0 && ix < n - 1 && iz < n - 1 && !isl.hiddenQuad(ix, iz) && jungle(isl, iz * n + ix) && jungle(isl, iz * n + ix + 1) &&
                    jungle(isl, (iz + 1) * n + ix) && jungle(isl, (iz + 1) * n + ix + 1);
         };
         // a wall from canopy top down to the ground between two grid points (its own vertices: flat-shaded, darker)
@@ -268,6 +294,7 @@ IslandView Scene::makeIslandView(const Island& isl) {
                 const float h10 = isl.h[size_t(iz * n + ix + 1)], h01 = isl.h[size_t((iz + 1) * n + ix)];
                 const float lo = std::min(std::min(h00, h10), std::min(h01, h11)), hi = std::max(std::max(h00, h10), std::max(h01, h11));
                 if (hi < -4.0f || lo > 0.0f) continue;
+                if (isl.hiddenQuad(ix, iz)) continue;
                 const int a = rv(ix, iz), b = rv(ix, iz + 1), c = rv(ix + 1, iz + 1), d = rv(ix + 1, iz);
                 RI.push_back(a); RI.push_back(d); RI.push_back(c);
                 RI.push_back(a); RI.push_back(c); RI.push_back(b);
@@ -297,6 +324,7 @@ IslandView Scene::makeIslandView(const Island& isl) {
             const int i = iz * n + ix;
             const float can = float(isl.canopy[size_t(i)]), h = isl.h[size_t(i)];
             if (can <= 0 || h <= 0) continue;
+            if (!isl.hidden.empty() && isl.hidden[size_t(i)]) continue;   // the detail window has its own
             const Surface s = Surface(isl.surf[size_t(i)]);
             const float jx = (hashf(ix, iz, 3) - 0.5f) * isl.cell * 0.8f, jz = (hashf(ix, iz, 4) - 0.5f) * isl.cell * 0.8f;
             const float x = -isl.half + float(ix) * isl.cell + jx, z = -isl.half + float(iz) * isl.cell + jz;

@@ -217,6 +217,7 @@ struct Aircraft {
     Status status = Status::Flying;
     // rigid body
     V3 pos{}, vel{}; Quat rot{}; V3 omega{};   // omega in body frame
+    V3 posErr{};                               // rounding carried between steps (see advance)
     float mass = 0; V3 cgOffset{};
     // control
     Controls ctl; float flapPos = 0, gearPos = 0, hookPos = 0, diveBrakePos = 0;

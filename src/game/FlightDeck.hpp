@@ -5,7 +5,8 @@
 // Command line (after "--", e.g. godot --path project -- --mission launch --aircraft f4u):
 //   --mission launch|qual|recovery|damaged|sortie|free   --aircraft f4u|sbd|a6m|b5n   --autopilot
 //   --view cockpit|chase|orbit|padlock|tower|flyby|other  --other N  --warp SECONDS  --seed N  --damage
-//   --timescale N  --help-overlay  --shot PATH --shot-frame N (save a PNG of frame N)  --menu-step 0|1|2
+//   --timescale N  --help-overlay  --shot PATH --shot-frame N (save a PNG of frame N)  --menu-step 0..4
+//   --map pacific|leyte|truk|midway|pearl|makin|guadalcanal|iwojima  --scenario FILE|example:N  --editor
 //   --no-update-check  --update-url URL  --update-now  --updates-managed-by-launcher   (see Updater.hpp)
 #include "Audio.hpp"
 #include "Game.hpp"
@@ -35,6 +36,10 @@ public:
 
 private:
     void start(pac::MissionType t, pac::Type ac, bool autopilot);
+    void startScenario(const pac::Scenario& sc, bool fromEditor);
+    void openEditor(const pac::Scenario& sc, const std::string& path);
+    void leaveEditor();
+    void editorFrame(float dt);
     void attract();
     void flash(const char* t) { g_->hs.flash = t; g_->hs.flashTime = 2.5f; }
     void playerInput(float dt);
@@ -53,6 +58,7 @@ private:
     Updater* updater_ = nullptr;
     PointerState ptr_;
     std::set<int> pressed_, joyPressed_;
+    std::vector<EdKey> edKeys_; std::u32string edText_;   // the editor's keys (with repeats) and typed text this frame
     int frame_ = 0, shotFrame_ = -1;
     godot::String shotPath_;
     bool quitAfterShot_ = false;

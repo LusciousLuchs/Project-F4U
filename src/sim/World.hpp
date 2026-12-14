@@ -56,6 +56,7 @@ struct Ship {
     int id = 0; std::string name; bool carrier = false; Nation side = Nation::USN;
     ShipClass cls = ShipClass::Essex; HullType hull = HullType::CV;
     V3 pos{}; float heading = 0, speed = 0, targetSpeed = 0;
+    V3 posErr{};   // rounding carried between steps (see advance)
     float pitch = 0, roll = 0, heave = 0, phase = 0;
     float length = 250, beam = 28, deckY = 17, draft = 9;
     float deckAft = -130, deckFwd = 128, deckHalfW = 16;   // flight deck (carrier)
@@ -170,10 +171,15 @@ struct World : Environment {
     int addSurfaceGroup(Nation side, V3 pos, float heading, float speedKts, bool cruisers, bool battleship);   // returns the guide
     int addPtBoats(Nation side, int count, V3 center, float radius);
     int addIsland(const std::string& name, Nation owner, V3 center, float half, uint64_t seed, bool airfield, int style);
+    // Adds the grids of a shaped island (generateShaped); returns the one that holds its airfield and camp.
+    int addIslandGrids(std::vector<Island> grids);
     int addUnit(UnitType t, V3 pos, float heading, int island);
     void garrison(int island, uint64_t seed, int infantry, int trucks, int tanks, int parked, bool aa);
     void landingForce(int island, Nation side, uint64_t seed, int infantry, int tanks, int trucks);
-    float groundHeight(float x, float z) const;   // terrain height, or 0 (sea level) off the islands
+    // An infantry squad: a leader (on the path, if any) and the rest in a loose wedge behind him.
+    void addSquad(UnitType t, V3 at, float heading, int island, int size, const std::vector<V3>& path, bool loop);
+    float groundHeight(float x, float z) const;   // terrain height (negative: the sea bed), -50 off the islands
+    const Island* islandUnder(float x, float z) const;   // the grid with the highest ground there (null: open sea)
     int islandAt(float x, float z) const;
     float heightAbove(V3 p) const { return p.y - std::max(0.0f, groundHeight(p.x, p.z)); }
     float surfaceY(float x, float z) const;        // what an aircraft must clear: sea, ground, or the tree tops

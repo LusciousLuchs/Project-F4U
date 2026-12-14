@@ -86,36 +86,46 @@ ContactQuery World::contact(V3 p) const {
             if (std::fabs(l.z) < s.beam * 0.5f * taper) { q.kind = ContactQuery::Obstacle; q.depth = 1; q.what = "hit the ship"; return q; }
         }
     }
-    // islands: the ground, and the jungle canopy above it
-    for (const Island& isl : islands) {
-        if (!isl.inside(p.x, p.z)) continue;
+    // islands: the ground, and the jungle canopy above it (where grids overlap, the highest ground: a detail window
+    // over its coarse grid, a small island inside a big island's grid)
+    if (const Island* il = islandUnder(p.x, p.z)) {
+        const Island& isl = *il;
         const float gh = isl.heightAt(p.x, p.z);
-        if (gh <= 0.0f) break;   // reef flat and lagoon: water
-        const float can = isl.canopyAt(p.x, p.z);
-        if (can > 0 && p.y < gh + can && p.y > gh - 0.5f) { q.kind = ContactQuery::Obstacle; q.depth = gh + can - p.y; q.what = "flew into the trees"; return q; }
-        if (p.y < gh) {
-            q.kind = ContactQuery::Ground; q.depth = gh - p.y; q.normal = isl.normalAt(p.x, p.z);
-            const Surface sf = isl.surfaceAt(p.x, p.z);
-            q.rough = sf == Surface::Runway ? 0.0f : sf == Surface::Road ? 0.25f : sf == Surface::Grass || sf == Surface::Camp ? 0.5f : sf == Surface::Sand ? 0.7f : 1.0f;
-            return q;
+        if (gh > 0.0f) {
+            const float can = isl.canopyAt(p.x, p.z);
+            if (can > 0 && p.y < gh + can && p.y > gh - 0.5f) { q.kind = ContactQuery::Obstacle; q.depth = gh + can - p.y; q.what = "flew into the trees"; return q; }
+            if (p.y < gh) {
+                q.kind = ContactQuery::Ground; q.depth = gh - p.y; q.normal = isl.normalAt(p.x, p.z);
+                Surface sf = isl.surfaceAt(p.x, p.z);
+                if (sf != Surface::Runway && isRunway(p.x, p.z)) sf = Surface::Runway;   // a coarse grid's cells are wider than the runway
+                q.rough = sf == Surface::Runway ? 0.0f : sf == Surface::Road ? 0.25f : sf == Surface::Grass || sf == Surface::Camp || sf == Surface::Farm ? 0.5f : sf == Surface::Sand || sf == Surface::Ash ? 0.7f : 1.0f;
+                return q;
+            }
         }
-        break;
     }
     if (p.y < waterHeight(p)) { q.kind = ContactQuery::Water; q.depth = waterHeight(p) - p.y; }
     return q;
 }
 
+const Island* World::islandUnder(float x, float z) const {
+    const Island* best = nullptr; float bh = -1e30f;
+    for (const Island& isl : islands)
+        if (isl.inside(x, z)) { const float h = isl.heightAt(x, z); if (h > bh) { bh = h; best = &isl; } }
+    return best;
+}
 float World::groundHeight(float x, float z) const {
-    for (const Island& isl : islands) if (isl.inside(x, z)) return isl.heightAt(x, z);
-    return -50.0f;
+    const Island* isl = islandUnder(x, z);
+    return isl ? isl->heightAt(x, z) : -50.0f;
 }
 float World::surfaceY(float x, float z) const {
-    for (const Island& isl : islands) if (isl.inside(x, z)) { const float gh = isl.heightAt(x, z); return gh > 0 ? gh + isl.canopyAt(x, z) : 0.0f; }
-    return 0.0f;
+    const Island* isl = islandUnder(x, z);
+    if (!isl) return 0.0f;
+    const float gh = isl->heightAt(x, z);
+    return gh > 0 ? gh + isl->canopyAt(x, z) : 0.0f;
 }
 int World::islandAt(float x, float z) const {
-    for (const Island& isl : islands) if (isl.inside(x, z) && isl.heightAt(x, z) > 0) return isl.id;
-    return -1;
+    const Island* isl = islandUnder(x, z);
+    return isl && isl->heightAt(x, z) > 0 ? isl->id : -1;
 }
 bool World::isRunway(float x, float z, int* island, int* runway) const {
     for (const Island& isl : islands) {

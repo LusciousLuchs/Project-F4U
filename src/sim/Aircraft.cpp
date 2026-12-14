@@ -519,12 +519,12 @@ void Aircraft::step(float dt, const Environment& envc) {
         // a wreck on a deck stays with the ship until the crash crew push it over the side
         ContactQuery c = envc.contact(pos + V3{0, -1.6f, 0});
         if (c.kind == ContactQuery::Ground) { vel = {}; omega = {}; eng.running = false; eng.thrust = 0; return; }   // on land: the wreck lies where it fell
-        if (c.kind == ContactQuery::Deck && wreckTime < 45) { vel = c.surfaceVel; pos += vel * dt; omega = {}; return; }
+        if (c.kind == ContactQuery::Deck && wreckTime < 45) { vel = c.surfaceVel; advance(pos, posErr, vel * dt); omega = {}; return; }
         if (c.kind == ContactQuery::Deck) { status = Status::Sunk; pos.y = -50; return; }
         // wreck in the sea: settle and sink
         vel = vel * std::max(0.0f, 1.0f - 1.5f * dt);
         vel.y -= (status == Status::Ditched ? 0.05f : 0.6f) * dt * 3;
-        pos += vel * dt;
+        advance(pos, posErr, vel * dt);
         if (pos.y < -40) status = Status::Sunk;
         omega = omega * std::max(0.0f, 1.0f - 2.0f * dt);
         rot = rot.integrated(omega, dt);
@@ -551,7 +551,7 @@ void Aircraft::step(float dt, const Environment& envc) {
     Fw.y -= mass * kG;
     // integrate (semi-implicit Euler)
     vel += Fw * (dt / mass);
-    pos += vel * dt;
+    advance(pos, posErr, vel * dt);
     const float scale = mass / def->designMass;
     V3 I = def->inertia * std::max(scale, 0.5f);
     // a missing outer wing panel shifts roll inertia a lot

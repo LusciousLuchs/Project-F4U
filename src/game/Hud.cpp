@@ -1,4 +1,7 @@
 #include "Hud.hpp"
+
+#include <cstring>
+#include <godot_cpp/classes/image.hpp>
 #include "CameraRig.hpp"
 
 #include <godot_cpp/classes/theme_db.hpp>
@@ -46,6 +49,20 @@ void FdHud::triangle(Vector2 a, Vector2 b, Vector2 c, Color k) {
     const float area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
     if (std::fabs(area) < 0.01f) return;   // degenerate triangles make the canvas complain
     draw_colored_polygon(p, k);
+}
+void FdHud::image(int slot, const EdImage& img, float x, float y, float w, float h, float u0, float v0, float u1, float v1) {
+    if (img.w <= 0 || img.h <= 0 || img.rgba.empty()) return;
+    slot &= 1;
+    if (edTex_[slot].is_null() || edVer_[slot] != img.version) {
+        PackedByteArray bytes;
+        bytes.resize(int64_t(img.rgba.size()));
+        std::memcpy(bytes.ptrw(), img.rgba.data(), img.rgba.size());
+        Ref<Image> im = Image::create_from_data(img.w, img.h, false, Image::FORMAT_RGBA8, bytes);
+        edTex_[slot] = ImageTexture::create_from_image(im);
+        edVer_[slot] = img.version;
+    }
+    const float iw = float(img.w), ih = float(img.h);
+    draw_texture_rect_region(edTex_[slot], Rect2(x, y, w, h), Rect2(u0 * iw, v0 * ih, (u1 - u0) * iw, (v1 - v0) * ih));
 }
 void FdHud::gradientV(float x, float y, float w, float h, Color top, Color bottom) {
     PackedVector2Array p; p.push_back({x, y}); p.push_back({x + w, y}); p.push_back({x + w, y + h}); p.push_back({x, y + h});
@@ -578,7 +595,7 @@ void gEffects(const Aircraft& a) {
     }
 }
 
-void wrapText(const std::string& words, float x, float y, float maxW, int size, Color c, float lineH) {
+float wrapText(const std::string& words, float x, float y, float maxW, int size, Color c, float lineH) {
     std::string line;
     size_t pos = 0;
     while (pos < words.size()) {
@@ -591,6 +608,7 @@ void wrapText(const std::string& words, float x, float y, float maxW, int size, 
         pos = sp + 1;
     }
     if (!line.empty()) H->shadowText(line.c_str(), x, y, size, c);
+    return y + lineH;
 }
 
 // ================= screens =================
@@ -710,13 +728,14 @@ struct SideText { const char* name; const char* carrier; const char* text; };
 const SideText kSides[2] = {
     {"United States Navy", "Flies from USS Coral Strait, an Essex-class carrier",
      "The Corsair and the Dauntless off a fleet carrier with radar, a strong destroyer screen and dense 40 mm and 20 mm "
-     "flak. The Landing Signal Officer brings you aboard with his paddles. Over the islands, the Marines are ashore on "
-     "Kolasa and Matanga field is yours."},
+     "flak. The Landing Signal Officer brings you aboard with his paddles. Eight places to fight: Pearl Harbor, Midway, "
+     "Guadalcanal, Makin, Truk, Leyte Gulf, Iwo Jima and the open Pacific."},
     {"Imperial Japanese Navy", "Flies from IJN Amagumo, a Shokaku-class carrier",
      "The Zero and the Kate: light, long-ranged aircraft with little armour and no self-sealing tanks, flown by pilots "
-     "who must bring them home. There is no Landing Signal Officer: you land by lining up the deck lamps. Kolasa field "
-     "is yours, and the Americans are on its beach."},
+     "who must bring them home. There is no Landing Signal Officer: you land by lining up the deck lamps. Strike Pearl "
+     "Harbor and Midway, hold Guadalcanal, Truk and Iwo Jima."},
 };
+const char* kTop[4] = {"United States Navy", "Imperial Japanese Navy", "Custom scenarios", "Scenario editor"};
 
 // What each type is, for the aircraft step (the sim's own loadouts).
 const char* aircraftBlurb(Type t) {
@@ -738,48 +757,86 @@ const char* aircraftBlurb(Type t) {
 void drawMenu(const Game& g) {
     H->gradientV(0, 0, SW, SH, rgba(0, 0, 0, 50), rgba(0, 0, 0, 175));
     H->shadowText("FLIGHT DECK", 60, 44, 46, rgba(245, 240, 220));
-    H->shadowText("Carrier aviation in the Pacific, 1944", 64, 108, 13, rgba(220, 215, 190));
+    H->shadowText("Carrier aviation in the Pacific, 1941-1945", 64, 108, 13, rgba(220, 215, 190));
     const float pulse = 60 + 30 * std::sin(g.menuTime * 4);
-    // a step's header: bright when it is the step being chosen, dim before it is reached
-    auto header = [&](int step, const char* label, float y) {
-        char b[64]; std::snprintf(b, sizeof b, "%d  %s", step + 1, label);
-        const Color c = step == g.menuStep ? rgba(245, 240, 220) : step < g.menuStep ? kDim : rgba(120, 120, 112);
-        H->shadowText(b, 64, y, 11, c);
+    const int step = g.menuStep == 4 ? 1 : g.menuStep;   // the custom list sits where the aircraft would
+    // a step's header: bright when it is the step being chosen, dim once chosen
+    auto header = [&](int s, const char* label, float y) {
+        char b[64]; std::snprintf(b, sizeof b, "%d  %s", s + 1, label);
+        H->shadowText(b, 64, y, 11, s == step ? rgba(245, 240, 220) : kDim);
     };
     // a row: pulsing highlight on the step being chosen, a steady one on a step already chosen
-    auto row = [&](int step, bool sel, const char* text, float y, int size, Color hi, Color selInk) {
-        if (sel && step <= g.menuStep)
-            H->roundRect(50, y - 4, 390, float(size) + 12, 8, step == g.menuStep ? Color(hi.r, hi.g, hi.b, pulse / 255.0f) : Color(hi.r, hi.g, hi.b, 0.16f));
-        const Color ink = step > g.menuStep ? rgba(150, 150, 142) : sel ? selInk : rgba(215, 215, 205);
+    auto row = [&](bool current, bool sel, const char* text, float y, int size, Color hi, Color selInk, bool off = false) {
+        if (sel) H->roundRect(50, y - 4, 390, float(size) + 12, 8, current ? Color(hi.r, hi.g, hi.b, pulse / 255.0f) : Color(hi.r, hi.g, hi.b, 0.16f));
+        const Color ink = off ? rgba(110, 110, 104) : sel ? selInk : rgba(215, 215, 205);
         H->shadowText(text, 64, y, size, ink);
     };
+    const MapId map = MapId(g.mapSel);
+    const Type ac = Type(g.acSel);
     float y = 146;
-    header(0, "SIDE", y);
-    y += 22;
-    for (int s = 0; s < 2; ++s) { row(0, s == g.side, kSides[s].name, y, 15, rgba(140, 230, 150), rgba(200, 245, 205)); y += 28; }
-    y += 10;
-    header(1, "AIRCRAFT", y);
-    y += 22;
-    for (int t : sideAircraft(g.side)) {
-        const AircraftDef& d = aircraftDef(Type(t));
-        row(1, t == g.acSel, d.name, y, 15, rgba(120, 180, 255), rgba(190, 225, 255));
-        y += 28;
-    }
-    y += 10;
-    header(2, "MISSION", y);
-    y += 22;
-    for (int i = 0; i < int(MissionType::COUNT); ++i) {
-        row(2, i == g.sel, missionTitle(MissionType(i), Type(g.acSel)).c_str(), y, 14, rgba(255, 200, 90), rgba(255, 220, 140));
-        y += 26;
+    const Color green = rgba(140, 230, 150), greenInk = rgba(200, 245, 205), blue = rgba(120, 180, 255), blueInk = rgba(190, 225, 255);
+    const Color amber = rgba(255, 200, 90), amberInk = rgba(255, 220, 140);
+    header(0, g.menuStep == 4 ? "CUSTOM SCENARIOS" : "SIDE", y); y += 22;
+    if (g.menuStep == 0) {
+        for (int s = 0; s < 4; ++s) {
+            if (s == 2) y += 8;
+            row(true, s == g.topSel, kTop[s], y, 15, s < 2 ? green : amber, s < 2 ? greenInk : amberInk); y += 28;
+        }
+    } else if (g.menuStep == 4) {
+        if (g.customs.empty()) { H->shadowText("None yet: press N to make one", 64, y, 13, kDim); y += 26; }
+        const int n = int(g.customs.size()), show = std::max(4, int((SH - y - 90) / 26));
+        const int first = std::clamp(g.customSel - show / 2, 0, std::max(0, n - show));
+        for (int i = first; i < n && i < first + show; ++i) {
+            const ScenarioEntry& e = g.customs[size_t(i)];
+            std::string t = e.sc.name;
+            if (e.example) t += "  (example)";
+            row(true, i == g.customSel, t.c_str(), y, 14, amber, amberInk, !e.ok);
+            y += 26;
+        }
+    } else {
+        row(false, true, kTop[g.side], y, 15, green, greenInk); y += 34;
+        header(1, "AIRCRAFT", y); y += 22;
+        if (step == 1) {
+            for (int t : sideAircraft(g.side)) { row(true, t == g.acSel, aircraftDef(Type(t)).name, y, 15, blue, blueInk); y += 28; }
+        } else { row(false, true, aircraftDef(ac).name, y, 15, blue, blueInk); y += 34; }
+        if (step >= 2) {
+            header(2, "MAP", y); y += 22;
+            if (step == 2) {
+                for (int i = 0; i < int(MapId::COUNT); ++i) { row(true, i == g.mapSel, mapDef(MapId(i)).name, y, 14, rgba(110, 200, 230), rgba(180, 235, 250)); y += 25; }
+            } else { row(false, true, mapDef(map).name, y, 14, rgba(110, 200, 230), rgba(180, 235, 250)); y += 32; }
+        }
+        if (step >= 3) {
+            header(3, "MISSION", y); y += 22;
+            for (int i = 0; i < int(MissionType::COUNT); ++i) {
+                const bool on = missionOffered(g, i);
+                if (!on) continue;
+                row(true, i == g.sel, missionTitle(MissionType(i), ac, map).c_str(), y, 14, amber, amberInk);
+                y += 25;
+            }
+        }
     }
 
     // the panel on the right describes what is being chosen
     const float bx = 490, by = 170, bw = SW - bx - 50;
     H->roundRect(bx - 16, by - 16, bw + 32, 300, 10, rgba(0, 0, 0, 150));
-    const AircraftDef& d = aircraftDef(Type(g.acSel));
+    const AircraftDef& d = aircraftDef(ac);
     const SideText& st = kSides[g.side];
-    char b[200];
-    if (g.menuStep == 0) {
+    char b[240];
+    if (g.menuStep == 0 && g.topSel >= 2) {
+        if (g.topSel == 2) {
+            H->shadowText("Custom scenarios", bx, by, 22, amberInk);
+            wrapText("Battles made in the scenario editor, yours and the examples: carrier duels, raids on anchorages, "
+                     "beach landings, fights over airfields, each with its own goals. Saved scenarios are text files in your "
+                     "scenarios folder, to keep, change and pass on.", bx, by + 62, bw, 12, rgba(230, 230, 220), 20);
+        } else {
+            H->shadowText("Scenario editor", bx, by, 22, amberInk);
+            wrapText("Make your own battle on any of the eight maps: place carrier task groups, surface forces, single ships at "
+                     "sea or at anchor, PT boats, flights of aircraft with their jobs and targets, troops, tanks and guns, and "
+                     "islands of your own. Choose your aircraft, where you start and what counts as a win, then save it and fly it.",
+                     bx, by + 62, bw, 12, rgba(230, 230, 220), 20);
+        }
+        H->shadowText(scenarioDir().c_str(), bx, by + 250, 11, rgba(190, 210, 230));
+    } else if (g.menuStep == 0) {
         H->shadowText(st.name, bx, by, 22, rgba(200, 245, 205));
         H->shadowText(st.carrier, bx, by + 34, 11, rgba(190, 210, 230));
         wrapText(st.text, bx, by + 62, bw, 12, rgba(230, 230, 220), 20);
@@ -791,21 +848,62 @@ void drawMenu(const Game& g) {
         H->shadowText(d.name, bx, by, 22, rgba(190, 225, 255));
         std::snprintf(b, sizeof b, "%s  -  %s", d.engine.name, st.carrier);
         H->shadowText(b, bx, by + 34, 11, rgba(190, 210, 230));
-        wrapText(aircraftBlurb(Type(g.acSel)), bx, by + 62, bw, 12, rgba(230, 230, 220), 20);
-    } else {
+        wrapText(aircraftBlurb(ac), bx, by + 62, bw, 12, rgba(230, 230, 220), 20);
+    } else if (g.menuStep == 2) {
+        const MapDef& md = mapDef(map);
+        H->shadowText(md.name, bx, by, 22, rgba(180, 235, 250));
+        H->shadowText(md.when, bx, by + 34, 11, rgba(190, 210, 230));
+        wrapText(md.blurb, bx, by + 62, bw, 12, rgba(230, 230, 220), 20);
+    } else if (g.menuStep == 3) {
         const MissionType mt = MissionType(g.sel);
-        H->shadowText(missionTitle(mt, Type(g.acSel)).c_str(), bx, by, 22, rgba(255, 220, 140));
-        std::snprintf(b, sizeof b, "%s  -  %s, %s", d.name, d.engine.name, g.side == 0 ? "off USS Coral Strait" : "off IJN Amagumo");
+        H->shadowText(missionTitle(mt, ac, map).c_str(), bx, by, 22, amberInk);
+        std::snprintf(b, sizeof b, "%s  -  %s, %s  -  %s", d.name, d.engine.name, g.side == 0 ? "off USS Coral Strait" : "off IJN Amagumo", mapDef(map).name);
         H->shadowText(b, bx, by + 34, 11, rgba(190, 210, 230));
-        wrapText(missionBriefing(mt, Type(g.acSel)).c_str(), bx, by + 62, bw, 12, rgba(230, 230, 220), 20);
+        wrapText(missionBriefing(mt, ac, map).c_str(), bx, by + 62, bw, 12, rgba(230, 230, 220), 20);
+    } else if (!g.customs.empty()) {
+        const ScenarioEntry& e = g.customs[size_t(std::clamp(g.customSel, 0, int(g.customs.size()) - 1))];
+        const Scenario& sc = e.sc;
+        H->shadowText(sc.name.c_str(), bx, by, 22, amberInk);
+        std::snprintf(b, sizeof b, "%s  -  %s  -  %s", mapDef(sc.map).name, aircraftDef(sc.player).name, e.example ? "built in" : e.path.c_str());
+        H->shadowText(b, bx, by + 34, 11, rgba(190, 210, 230));
+        const float yy = wrapText(sc.description.empty() ? "(no briefing)" : sc.description, bx, by + 62, bw, 12, rgba(230, 230, 220), 20);
+        std::string goals = "To win: ";
+        for (size_t k = 0; k < sc.goals.size(); ++k) {
+            char gb[64];
+            const ScGoal& gl = sc.goals[k];
+            if (gl.kind == GoalKind::Defend || gl.kind == GoalKind::Land) std::snprintf(gb, sizeof gb, "%s", goalName(gl.kind));
+            else std::snprintf(gb, sizeof gb, "%s %d", goalName(gl.kind), gl.count);
+            goals += std::string(k ? ", " : "") + gb;
+        }
+        if (sc.goals.empty()) goals += "nothing set";
+        if (e.ok) H->shadowText(goals.c_str(), bx, std::max(yy + 14, by + 230), 12, rgba(140, 230, 150));
     }
-    const char* keys[3] = {
-        "Up/Down choose a side   Enter next   F9 controls   Esc quit",
+    const char* keys[5] = {
+        "Up/Down choose   Enter next   F9 controls   Esc quit",
         "Up/Down choose an aircraft   Enter next   Esc back   F9 controls",
-        "Up/Down choose a mission   Enter fly   A fly on autopilot   Esc back   F9 controls"};
-    H->shadowText(keys[std::clamp(g.menuStep, 0, 2)], 60, SH - 40, 12, rgba(200, 200, 190));
+        "Up/Down choose a map   Enter next   Esc back   F9 controls",
+        "Up/Down choose a mission   Enter fly   A fly on autopilot   Esc back   F9 controls",
+        "Up/Down choose   Enter fly   E edit   N new scenario   Esc back"};
+    H->shadowText(keys[std::clamp(g.menuStep, 0, 4)], 60, SH - 40, 12, rgba(200, 200, 190));
     H->shadowText("Vought F4U-1D  /  Douglas SBD-5  /  Mitsubishi A6M5  /  Nakajima B5N2", SW - 520, SH - 64, 11, rgba(170, 170, 160));
     drawUpdateBanner(g.upd, bx - 16, 70, bw + 32);
+}
+
+// The scenario editor draws itself into a list; play it back with the kit.
+void drawEditor(const Editor& ed) {
+    for (const DrawCmd& d : ed.draw()) {
+        const Color c = rgba(int(d.rgba >> 24), int((d.rgba >> 16) & 255), int((d.rgba >> 8) & 255), int(d.rgba & 255));
+        switch (d.kind) {
+        case DrawCmd::Rect: H->rect(d.x, d.y, d.w, d.h, c); break;
+        case DrawCmd::RectLine: H->rectLines(d.x, d.y, d.w, d.h, d.width, c); break;
+        case DrawCmd::Line: H->line(Vector2(d.x, d.y), Vector2(d.w, d.h), d.width, c); break;
+        case DrawCmd::Disc: H->disc(Vector2(d.x, d.y), d.w, c); break;
+        case DrawCmd::Ring: H->circleLines(Vector2(d.x, d.y), d.w, c, d.width); break;
+        case DrawCmd::Tri: H->triangle(Vector2(d.x, d.y), Vector2(d.w, d.h), Vector2(d.x2, d.y2), c); break;
+        case DrawCmd::Text: H->text(d.text.c_str(), d.x, d.y, int(d.h), c); break;
+        case DrawCmd::Image: H->image(d.image, ed.image(d.image), d.x, d.y, d.w, d.h, d.u0, d.v0, d.u1, d.v1); break;
+        }
+    }
 }
 
 void drawDebrief(const Game& g) {
@@ -822,7 +920,7 @@ void drawDebrief(const Game& g) {
         H->shadowText(d.substr(pos, nl - pos).c_str(), x, ly, 12, kInk);
         ly += 19; pos = nl + 1;
     }
-    H->shadowText("Enter: menu    R: fly again", x, y + 345, 12, kDim);
+    H->shadowText(g.fromEditor ? "Enter: back to the editor    R: fly again" : "Enter: menu    R: fly again", x, y + 345, 12, kDim);
 }
 
 }  // namespace
@@ -833,6 +931,7 @@ void FdHud::_draw() {
     H = this;
     SW = get_size().x; SH = get_size().y;
     if (game_->hs.hidden) return;
+    if (game_->mode == Mode::Editor) { drawEditor(game_->editor); return; }
     if (game_->mode == Mode::Menu) { drawMenu(*game_); return; }
     drawHud(*game_);
     if (game_->mode == Mode::Debrief) drawDebrief(*game_);

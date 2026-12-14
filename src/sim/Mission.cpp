@@ -1,4 +1,5 @@
 #include "Mission.hpp"
+#include "Scenario.hpp"
 #include <cstdio>
 #include <cstring>
 
@@ -28,10 +29,10 @@ const MissionInfo& missionInfo(MissionType t) {
          "Fighters strafe the enemy island airfield, the Dauntless dive-bombs it, the Kate bombs it level from 10,000 "
          "feet with an 800 kg bomb. Parked aircraft, fuel, flak and hangars. Their fighters will scramble."},
         {MissionType::CloseSupport, "cas", "Close air support",
-         "Marines are ashore on Kolasa. US pilots support them against the bunkers, tanks and troops in front of the "
-         "beachhead; Japanese pilots attack the beachhead itself. Look before you shoot: the two lines are close."},
+         "Troops are coming ashore. Support your own side's against the bunkers, tanks and troops in front of them, or "
+         "attack the other side's beachhead. Look before you shoot: the two lines are close."},
         {MissionType::AntiShipping, "shipping", "Anti-shipping strike",
-         "A cruiser and destroyer force off the enemy island, PT boats about. Bomb or torpedo the biggest ship you can "
+         "A cruiser and destroyer force at sea or ships at anchor, PT boats about. Bomb or torpedo the biggest ship you can "
          "reach; fighters strafe the PT boats and the destroyers' AA."},
         {MissionType::FreeFlight, "free", "Free flight",
          "Your carrier, a clear sky, nobody shooting. Take off, fly, land, as often as you like."},
@@ -68,50 +69,108 @@ const char* sortieBriefing(Type t) {
     }
 }
 
-std::string missionTitle(MissionType m, Type t) {
+namespace {
+std::string subst(std::string s, const char* key, const std::string& v) {
+    for (size_t at = s.find(key); at != std::string::npos; at = s.find(key, at + v.size())) s.replace(at, std::strlen(key), v);
+    return s;
+}
+// The names a mission's text needs on a map: the enemy field, the invasion island, who lands, the anchorage.
+struct MissionNames { std::string field, island, landers, anchorage; bool weLand = false, anchored = false; };
+MissionNames namesFor(Type t, MapId map) {
+    const MapDef& md = mapDef(map);
+    const Nation side = aircraftDef(t).nation, enemy = side == Nation::USN ? Nation::IJN : Nation::USN;
+    MissionNames n;
+    const int ei = enemyAirfieldIsland(md, side);
+    if (ei >= 0) n.field = md.islands[size_t(ei)].field ? md.islands[size_t(ei)].field : md.islands[size_t(ei)].spec.name + " airfield";
+    if (md.invasion >= 0) {
+        n.island = md.islands[size_t(md.invasion)].spec.name;
+        n.weLand = md.islands[size_t(md.invasion)].spec.owner != side;
+    }
+    n.landers = md.landers;
+    n.anchored = !md.anchored[int(enemy)].empty();
+    n.anchorage = md.anchorage[int(enemy)];
+    return n;
+}
+}  // namespace
+
+MapId mapForMission(MissionType m, Type t, MapId wanted) {
+    const Nation side = aircraftDef(t).nation;
+    if (missionOnMap(wanted, int(m), side)) return wanted;
+    const MapId order[] = {MapId::Guadalcanal, MapId::Midway, MapId::IwoJima, MapId::Philippines, MapId::Micronesia, MapId::Makin, MapId::PearlHarbor, MapId::PacificOcean};
+    for (MapId id : order) if (missionOnMap(id, int(m), side)) return id;
+    return MapId::PacificOcean;
+}
+
+std::string missionTitle(MissionType m, Type t, MapId map) {
     const bool us = aircraftDef(t).nation == Nation::USN;
+    const MissionNames n = namesFor(t, map);
     switch (m) {
     case MissionType::Sortie: return sortieTitle(t);
     case MissionType::AirfieldStrike:
-        return t == Type::F4U ? "Fighter sweep: strafe Kolasa airfield" : t == Type::SBD ? "Strike: dive-bomb Kolasa airfield"
-             : t == Type::A6M ? "Strafe the American field on Matanga" : "Level-bomb the American field on Matanga";
-    case MissionType::CloseSupport: return us ? "Close support: Marines ashore on Kolasa" : "Attack the American beachhead on Kolasa";
+        if (n.field.empty()) return "Airfield strike (no enemy airfield here)";
+        return subst(t == Type::F4U ? "Fighter sweep: strafe {F}" : t == Type::SBD ? "Strike: dive-bomb {F}" : t == Type::A6M ? "Strafe {F}" : "Level-bomb {F}", "{F}", n.field);
+    case MissionType::CloseSupport:
+        if (n.island.empty()) return "Close support (no landing here)";
+        return subst(n.weLand ? (us ? "Close support: the landing on {I}" : "Support our landing on {I}")
+                             : (us ? "Hit the Japanese landing on {I}" : "Attack the American beachhead on {I}"), "{I}", n.island);
     case MissionType::AntiShipping:
-        return us ? (t == Type::SBD ? "Strike: Japanese cruiser force off Kolasa" : "Strafe: Japanese destroyers and PT boats off Kolasa")
-                  : (t == Type::B5N ? "Torpedo the American cruisers off Matanga" : "Strafe: American PT boats off Matanga");
+        if (n.anchored) return subst(us ? "Strike: the ships at {A}" : "Attack {A}", "{A}", n.anchorage);
+        return us ? (t == Type::SBD ? "Strike: Japanese cruiser force" : "Strafe: Japanese destroyers and PT boats")
+                  : (t == Type::B5N ? "Torpedo the American cruisers" : "Strafe: American PT boats");
     default: return missionInfo(m).title;
     }
 }
-std::string missionBriefing(MissionType m, Type t) {
+std::string missionBriefing(MissionType m, Type t, MapId map) {
     const bool us = aircraftDef(t).nation == Nation::USN;
+    const MissionNames n = namesFor(t, map);
+    std::string s;
     switch (m) {
     case MissionType::Sortie: return sortieBriefing(t);
     case MissionType::AirfieldStrike:
+        if (n.field.empty()) return "There is no enemy airfield on this map. Choose another map for an airfield strike.";
         switch (t) {
-        case Type::F4U: return "Four Corsairs, low and fast across Kolasa field. Take out the 25 mm triples around the runway first, then the Zeros "
-                               "in their revetments and the fuel. Short bursts, pull out by 300 feet: the trees are taller than they look. "
-                               "Zeros will be scrambling. Then home to Coral Strait.";
-        case Type::SBD: return "Six Dauntlesses at 14,000 feet over Kolasa field, Corsairs above. Pick a hangar, the fuel dump or the aircraft in "
-                               "the revetments, dive at 70 degrees, release at 2,000 feet. Expect 25 mm and 12.7 cm flak and Zeros off the runway.";
-        case Type::A6M: return "Four Zeros against the American field on Matanga. Strafe the parked Corsairs and Dauntlesses and the Bofors and "
-                               "quad .50s round the strip. American flak is heavy and accurate; go in fast and low and don't make a second pass "
-                               "from the same direction. Corsairs will be scrambling.";
-        default:        return "Six Kates, each with an 800 kg bomb, in a tight vee at 10,000 feet over Matanga: the lead aimer drops and the rest "
-                               "drop on him, as at Pearl Harbor. Hold the run straight and level whatever the 90 mm flak does. Zeros escort.";
+        case Type::F4U: s = "Four Corsairs, low and fast across {F}. Take out the 25 mm triples around the runway first, then the Zeros "
+                            "in their revetments and the fuel. Short bursts, pull out by 300 feet: the trees are taller than they look. "
+                            "Zeros will be scrambling. Then home to Coral Strait."; break;
+        case Type::SBD: s = "Six Dauntlesses at 14,000 feet over {F}, Corsairs above. Pick a hangar, the fuel dump or the aircraft in "
+                            "the revetments, dive at 70 degrees, release at 2,000 feet. Expect 25 mm and 12.7 cm flak and Zeros off the runway."; break;
+        case Type::A6M: s = "Four Zeros against {F}. Strafe the parked aircraft and the Bofors and quad .50s round the strip. American "
+                            "flak is heavy and accurate; go in fast and low and don't make a second pass from the same direction. "
+                            "Fighters will be scrambling."; break;
+        default:        s = "Six Kates, each with an 800 kg bomb, in a tight vee at 10,000 feet over {F}: the lead aimer drops and the rest "
+                            "drop on him. Hold the run straight and level whatever the flak does. Zeros escort."; break;
         }
+        return subst(s, "{F}", n.field);
     case MissionType::CloseSupport:
-        return us ? "The Marines landed on Kolasa at dawn and are held up a few hundred yards inland by bunkers, Type 95 tanks and "
-                    "25 mm guns. Help them through: the Japanese positions are on the inland side. Shermans and Marines on the beach "
-                    "side are ours. The destroyers offshore are ours too."
-                  : "The Americans have landed on Kolasa: Marines, Shermans and trucks on the beach and pushing inland. Attack the "
-                    "beachhead, the tanks and the trucks bringing up supplies. Our troops hold the inland side, with the bunkers. "
-                    "Corsairs patrol over the beach and the destroyers offshore have good AA.";
+        if (n.island.empty()) return "Nobody is landing anywhere on this map. Choose another map for close support.";
+        if (n.weLand && us)
+            s = "{L} landed on {I} at dawn and are held up a few hundred yards inland by bunkers, tanks and 25 mm guns. Help them "
+                "through: the Japanese positions are on the inland side. Our troops and tanks are on the beach side, and the "
+                "destroyers offshore are ours too.";
+        else if (n.weLand)
+            s = "{L} is ashore on {I}. Hit the American positions inland of the beach: the guns, the tanks and the Marines dug in "
+                "behind them. Our troops are on the beach side, our destroyers offshore.";
+        else if (us)
+            s = "{L} is coming ashore on {I}. Attack the beachhead: the troops, the tanks and the supplies on the beach. Our "
+                "Marines hold the inland side. Their destroyers offshore have good AA.";
+        else
+            s = "The Americans have landed on {I}: {L}, tanks and trucks on the beach and pushing inland. Attack the beachhead, "
+                "the tanks and the trucks bringing up supplies. Our troops hold the inland side, with the bunkers. Corsairs patrol "
+                "over the beach and the destroyers offshore have good AA.";
+        return subst(subst(s, "{I}", n.island), "{L}", n.landers);
     case MissionType::AntiShipping:
-        return us ? "A Japanese force (an Agano-class cruiser and Kagero-class destroyers, perhaps more) is off Kolasa, and their "
+        if (n.anchored)
+            return subst(us ? "Ships of the Combined Fleet lie at {A}, cruisers and destroyers at anchor inside the island flak. "
+                             "Dauntlesses: the biggest ship you can reach. Corsairs: the destroyers' AA and the gun positions. Zeros "
+                             "will be up from the fields."
+                           : "The American battleships lie moored in pairs at {A}. Kates: the outboard ships, low and slow across "
+                             "the harbour (the water is shallow: drop below 100 feet). Zeros: the AA and any fighter that gets off the "
+                             "ground.", "{A}", n.anchorage);
+        return us ? "A Japanese force (an Agano-class cruiser and Kagero-class destroyers, perhaps more) is at sea, and their "
                     "gyoraitei are out. Our PT boats are going in too. Dauntlesses: the biggest ship. Corsairs: the destroyers' AA "
                     "and the torpedo boats."
-                  : "An American cruiser force (a Cleveland, Fletcher-class destroyers, perhaps a heavy cruiser) is off Matanga with "
-                    "PT boats about. Kates: torpedo the cruiser, low and slow. Zeros: strafe the PT boats, they are plywood and petrol.";
+                  : "An American cruiser force (a Cleveland, Fletcher-class destroyers, perhaps a heavy cruiser) is at sea with PT "
+                    "boats about. Kates: torpedo the cruiser, low and slow. Zeros: strafe the PT boats, they are plywood and petrol.";
     default: return missionInfo(m).briefing;
     }
 }
@@ -260,38 +319,67 @@ static void strikeFlight(World& w, Mission& m, Nation side, Type type, V3 center
     }
 }
 
-void setupMission(World& w, Mission& m, MissionType t, Type playerType, uint64_t seed) {
+// A spot in open water near `p` (moved on along `dir` until no land is within `clear` metres).
+static V3 openWater(const World& w, V3 p, V3 dir, float clear) {
+    auto landNear = [&](V3 q) {
+        for (int k = 0; k < 16; ++k) {
+            const float a = float(k) * kPi / 8;
+            for (float r : {0.0f, clear * 0.5f, clear}) {
+                if (w.groundHeight(q.x + std::cos(a) * r, q.z + std::sin(a) * r) > -12.0f) return true;
+                if (r == 0) break;
+            }
+        }
+        return false;
+    };
+    for (int i = 0; i < 40 && landNear(p); ++i) p += dir * 2500.0f;
+    return p;
+}
+
+void setupMission(World& w, Mission& m, MissionType t, Type playerType, uint64_t seed, MapId mapWanted) {
     w = World{};
     w.rng = Rng(seed);
     m = Mission{};
-    m.type = t; m.aircraft = playerType;
-    m.title = missionTitle(t, playerType);
-    m.briefing = missionBriefing(t, playerType);
+    const MapId map = mapForMission(t, playerType, mapWanted);
+    const MapDef& md = mapDef(map);
+    m.type = t; m.aircraft = playerType; m.map = map;
+    m.title = missionTitle(t, playerType, map);
+    m.briefing = missionBriefing(t, playerType, map);
     const Nation side = aircraftDef(playerType).nation, enemy = enemyOf(side);
-    // both task groups steam north at 22 knots into an 8-knot northerly: 30 knots of wind over the deck
-    w.wind = {-4.1f, 0, 0.3f};
-    const float ijnBearing = 300 * kDeg;
-    const V3 ijnDir{std::cos(ijnBearing), 0, std::sin(ijnBearing)};
+    // both task groups steam into the wind at 22 knots
+    const V3 into{std::cos(md.windFrom), 0, std::sin(md.windFrom)};
+    w.wind = into * (-md.windKts * kKnot);
     const bool ground = t == MissionType::AirfieldStrike || t == MissionType::CloseSupport || t == MissionType::AntiShipping;
-    const float sep = t == MissionType::Sortie ? 52000.0f : ground ? 110000.0f : 140000.0f;
+    // the islands first (the ships keep off them)
+    std::vector<int> home;
+    buildMap(w, map, home, true, seed);
+    const bool cas = t == MissionType::CloseSupport;
+    Nation lander = side;
+    if (cas && md.invasion >= 0) {
+        const int inv = home[size_t(md.invasion)];
+        lander = enemyOf(md.islands[size_t(md.invasion)].spec.owner);
+        w.landingForce(inv, lander, seed + 13, 64, 4, 4);
+    }
     // composition: now and then a battleship in the screen; a torpedo strike meets a destroyer screen only
     Rng comp(seed * 7 + 3);
     const bool usBB = comp.chance(0.2f), ijnBB = comp.chance(0.2f);
     const bool lightUS = t == MissionType::Sortie && playerType == Type::B5N;
-    const int usCv = w.addCarrierGroup(Nation::USN, {0, 0, 0}, 0, 22, usBB && !lightUS, !lightUS);
-    const int ijnCv = w.addCarrierGroup(Nation::IJN, ijnDir * sep, 0, 22, ijnBB);
-    // the islands: Matanga (American: a low coral island with a strip) and Kolasa (Japanese: volcanic, an airfield on
-    // the coastal plain). In the ground-war missions the target island lies half way between the task groups.
-    const bool usTarget = ground && (t == MissionType::CloseSupport || side == Nation::USN);
-    const V3 mid = ijnDir * (sep * 0.5f) + V3{-9000, 0, 0};
-    const V3 kolasaPos = ground && usTarget ? mid : ijnDir * sep + V3{-26000, 0, -12000};
-    const V3 matangaPos = ground && !usTarget ? mid : V3{-30000, 0, 11000};
-    const int kolasa = w.addIsland("Kolasa", Nation::IJN, kolasaPos, 4000, seed * 31 + 1, true, 0);
-    const int matanga = w.addIsland("Matanga", Nation::USN, matangaPos, 4000, seed * 31 + 2, true, 1);
-    const bool cas = t == MissionType::CloseSupport;
-    w.garrison(kolasa, seed + 11, ground && usTarget ? 64 : 24, 6, 3, 12, true);
-    w.garrison(matanga, seed + 12, ground && !usTarget ? 40 : 16, 6, 2, 12, true);
-    if (cas) w.landingForce(kolasa, Nation::USN, seed + 13, 64, 4, 4);
+    V3 st[2] = {md.station[0], md.station[1]};
+    V3 apart = st[int(enemy)] - st[int(side)]; apart.y = 0;
+    if (len(apart) < 1) apart = V3{std::cos(300 * kDeg), 0, std::sin(300 * kDeg)};
+    const V3 toEnemy = norm(apart);
+    if (t == MissionType::Sortie) st[int(enemy)] = st[int(side)] + toEnemy * 52000.0f;   // within strike range
+    st[int(side)] = openWater(w, st[int(side)], toEnemy * -1.0f, 4000);
+    st[int(enemy)] = openWater(w, st[int(enemy)], toEnemy, 4000);
+    const int usCv = w.addCarrierGroup(Nation::USN, st[int(Nation::USN)], md.windFrom, 22, usBB && !lightUS, !lightUS);
+    const int ijnCv = w.addCarrierGroup(Nation::IJN, st[int(Nation::IJN)], md.windFrom, 22, ijnBB);
+    // ships at anchor
+    for (int sd = 0; sd < 2; ++sd)
+        for (const AnchoredShip& a : md.anchored[sd]) {
+            const int id = w.addShip(a.cls, a.name, a.pos, a.heading, 0);
+            Ship& sh = w.ships[size_t(id)];
+            sh.order = ShipOrder::Steady; sh.speed = 0; sh.targetSpeed = 0;
+        }
+    (void)ground;
     const int homeCv = side == Nation::USN ? usCv : ijnCv, enemyCv = side == Nation::USN ? ijnCv : usCv;
     m.homeShip = homeCv; m.targetShip = enemyCv;
     w.carrier = homeCv;
@@ -364,13 +452,16 @@ void setupMission(World& w, Mission& m, MissionType t, Type playerType, uint64_t
             }
             const V3 from = norm(foe.pos - cv.pos);
             const float hdg = std::atan2(-from.z, -from.x);
+            float brg = std::atan2(from.z, from.x) / kDeg; if (brg < 0) brg += 360;
+            char msg[200];
             if (side == Nation::USN) {
                 spawnStrike(w, m, Nation::IJN, Type::B5N, 6, 4, cv.pos + from * 30000.0f + V3{0, 2800, 0}, hdg, homeCv, 0.55f, 0.6f, -1, m.raid);
-                w.say("Fighter Direction: Raid bearing 300, 16 miles, angels 9: Japanese torpedo planes and Zekes. Scramble the ready fighter!", Msg::Radio);
+                std::snprintf(msg, sizeof msg, "Fighter Direction: Raid bearing %03.0f, 16 miles, angels 9: Japanese torpedo planes and Zekes. Scramble the ready fighter!", brg);
             } else {
-                spawnStrike(w, m, Nation::USN, Type::SBD, 6, 4, cv.pos - ijnDir * 26000.0f + V3{0, 4300, 0}, hdg, homeCv, 0.6f, 0.6f, -1, m.raid);
-                w.say("Amagumo: American carrier bombers, bearing 120, 14 miles, high. All fighters launch!", Msg::Radio);
+                spawnStrike(w, m, Nation::USN, Type::SBD, 6, 4, cv.pos + from * 26000.0f + V3{0, 4300, 0}, hdg, homeCv, 0.6f, 0.6f, -1, m.raid);
+                std::snprintf(msg, sizeof msg, "Amagumo: American carrier bombers, bearing %03.0f, 14 miles, high. All fighters launch!", brg);
             }
+            w.say(msg, Msg::Radio);
             m.objectiveText = "Protect the carrier, then land aboard";
         } else {
             // strike: the player leads the bombers in, the escort above, the enemy CAP waiting
@@ -393,40 +484,64 @@ void setupMission(World& w, Mission& m, MissionType t, Type playerType, uint64_t
     }
     case MissionType::AirfieldStrike: case MissionType::CloseSupport: case MissionType::AntiShipping: {
         const bool shipping = t == MissionType::AntiShipping;
-        const int tIsl = usTarget ? kolasa : matanga, ownIsl = side == Nation::USN ? matanga : kolasa;
-        m.targetIsland = tIsl; m.homeIsland = ownIsl;
-        const Island& isl = w.islands[size_t(tIsl)];
-        const V3 toHome = norm(V3{cv.pos.x - isl.center.x, 0, cv.pos.z - isl.center.z});
-        const V3 perp{-toHome.z, 0, toHome.x};
-        const V3 inland{std::cos(isl.beachHeading), 0, std::sin(isl.beachHeading)};
-        V3 point = isl.center;
+        const int ea = enemyAirfieldIsland(md, side), oa = ownAirfieldIsland(md, side);
+        const int enemyField = ea >= 0 ? home[size_t(ea)] : -1;
+        m.homeIsland = oa >= 0 ? home[size_t(oa)] : -1;
+        V3 point = foe.pos;
         int tgtShip = -1;
-        if (t == MissionType::AirfieldStrike && !isl.runways.empty()) point = (isl.runways[0].a + isl.runways[0].b) * 0.5f;
-        if (cas) {
-            point = side == Nation::USN ? isl.beach + inland * 260.0f : isl.beach + inland * 60.0f;
-            // two Fletchers off the beach, on call
+        if (t == MissionType::AirfieldStrike && enemyField >= 0) {
+            m.targetIsland = enemyField;
+            const Island& isl = w.islands[size_t(enemyField)];
+            point = isl.runways.empty() ? isl.camp : (isl.runways[0].a + isl.runways[0].b) * 0.5f;
+        }
+        if (cas && md.invasion >= 0) {
+            const int tIsl = home[size_t(md.invasion)];
+            m.targetIsland = tIsl;
+            const Island& isl = w.islands[size_t(tIsl)];
+            const V3 inland{std::cos(isl.beachHeading), 0, std::sin(isl.beachHeading)};
+            point = side == lander ? isl.beach + inland * 260.0f : isl.beach + inland * 60.0f;
+            // two of the landing side's destroyers off the beach, on call
             for (int i = 0; i < 2; ++i) {
-                const V3 at = isl.beach - inland * (5200.0f + 900.0f * float(i)) + perp * (i ? 1500.0f : -1500.0f);
-                const int d = w.addShip(ShipClass::Fletcher, i ? "USS Parrish (DD)" : "USS Kearsley (DD)", at, isl.beachHeading + kPi / 2, 12);
+                const V3 perp{-inland.z, 0, inland.x};
+                const V3 at = openWater(w, isl.beach - inland * (5200.0f + 900.0f * float(i)) + perp * (i ? 1500.0f : -1500.0f), inland * -1.0f, 1200);
+                const bool us = lander == Nation::USN;
+                const int d = w.addShip(us ? ShipClass::Fletcher : ShipClass::Kagero, us ? (i ? "USS Parrish (DD)" : "USS Kearsley (DD)") : (i ? "IJN Hagikaze" : "IJN Arashi"),
+                                        at, isl.beachHeading + kPi / 2, 12);
                 Ship& s = w.ships[size_t(d)]; s.order = ShipOrder::Patrol; s.patrolCenter = at; s.patrolRadius = 1200;
             }
         }
         if (shipping) {
-            // the force steams up and down 11 km off the island, clear of the reef; its torpedo boats work inshore
-            const V3 gpos = isl.center + perp * 11000.0f;
-            const int guide = w.addSurfaceGroup(enemy, gpos, std::atan2(toHome.z, toHome.x), 16, comp.chance(0.6f), comp.chance(0.12f));
-            int best = guide;
-            for (const Ship& s : w.ships) if (s.id >= guide && s.side == enemy && int(s.hull) > int(w.ships[size_t(best)].hull)) best = s.id;
-            tgtShip = best; m.targetShip = best;
-            w.addPtBoats(enemy, 3, isl.center + perp * 5600.0f, 1200);
-            w.addPtBoats(side, 3, gpos + toHome * 6000.0f, 2000);
-            point = gpos;
+            if (!md.anchored[int(enemy)].empty()) {
+                // the ships at anchor: the biggest is the target
+                int best = -1;
+                for (const Ship& s : w.ships)
+                    if (s.side == enemy && !s.carrier && s.speed == 0 && (best < 0 || int(s.hull) > int(w.ships[size_t(best)].hull))) best = s.id;
+                tgtShip = best;
+                point = w.ships[size_t(best)].pos;
+                w.addPtBoats(enemy, 3, point + toEnemy * 2500.0f, 1200);
+            } else {
+                // a force at sea, steaming toward our carrier; its torpedo boats ahead of it, ours going in
+                const V3 gpos = openWater(w, md.surface[int(enemy)], toEnemy, 6000);
+                const V3 toUs = norm(V3{cv.pos.x - gpos.x, 0, cv.pos.z - gpos.z});
+                const int guide = w.addSurfaceGroup(enemy, gpos, std::atan2(toUs.z, toUs.x), 16, comp.chance(0.6f), comp.chance(0.12f));
+                int best = guide;
+                for (const Ship& s : w.ships) if (s.id >= guide && s.side == enemy && int(s.hull) > int(w.ships[size_t(best)].hull)) best = s.id;
+                tgtShip = best;
+                w.addPtBoats(enemy, 3, openWater(w, gpos + toUs * 5000.0f, toUs, 1500), 1200);
+                w.addPtBoats(side, 3, openWater(w, gpos + toUs * 9000.0f, toUs, 2000), 2000);
+                point = gpos;
+            }
+            m.targetShip = tgtShip;
         }
         const bool fighter = playerType == Type::F4U || playerType == Type::A6M;
         const bool level = playerType == Type::B5N && !shipping;
-        const float alt = playerType == Type::SBD ? 4300.0f : playerType == Type::B5N ? (level ? 3000.0f : 2800.0f) : 3000.0f;
+        float alt = playerType == Type::SBD ? 4300.0f : playerType == Type::B5N ? (level ? 3000.0f : 2800.0f) : 3000.0f;
         const V3 toT = norm(V3{point.x - cv.pos.x, 0, point.z - cv.pos.z});
         const float hdg = std::atan2(toT.z, toT.x);
+        // the run in starts 15 km out, high enough to clear whatever mountains lie under it
+        float terrain = 0;
+        for (float d = 0; d <= 25000; d += 250) { const V3 q = point - toT * d; terrain = std::max(terrain, w.surfaceY(q.x, q.z)); }
+        alt = std::max(alt, terrain + 600.0f);
         const V3 start = V3{point.x, alt, point.z} - toT * 15000.0f;
         const Role role = fighter ? Role::Strafer : playerType == Type::SBD ? Role::DiveBomber : level ? Role::LevelBomber : Role::TorpedoBomber;
         if (level) { pl.torpedoLoad = false; pl.storeKg = 800; }
@@ -435,24 +550,28 @@ void setupMission(World& w, Mission& m, MissionType t, Type playerType, uint64_t
         b->cruiseAlt = alt; b->state = AIState::Approach; b->targetShip = tgtShip;
         b->groundAttack = !shipping; b->groundPoint = point; b->cruiseIas = (fighter ? 190 : 150) * kKnot;
         strikeFlight(w, m, side, playerType, start, hdg, fighter ? 3 : 5, fighter ? 2 : 4, role, !shipping, point, tgtShip, level);
-        // the defence: a standing patrol over the target and fighters scrambling off the enemy's strip
-        for (int i = 0; i < 2; ++i) {
+        // the defence: a standing patrol over the target and fighters scrambling off the enemy's strip (or a bigger
+        // patrol where there is none)
+        const int cap = enemyField >= 0 ? 2 : 4;
+        for (int i = 0; i < cap; ++i) {
             char nm[24]; std::snprintf(nm, sizeof nm, "%s %d", enemy == Nation::USN ? "Red" : "Shotai", i + 1);
             const float ang = float(i) * 1.7f;
-            const int id = spawnCap(w, enemy, nm, point + V3{std::cos(ang) * 3000, 0, std::sin(ang) * 3000}, ang + kPi / 2, 2200.0f + 500.0f * float(i), 0.55f);
+            const float capAlt = std::max(2200.0f + 500.0f * float(i % 2), terrain + 700.0f);
+            const int id = spawnCap(w, enemy, nm, point + V3{std::cos(ang) * 3000, 0, std::sin(ang) * 3000}, ang + kPi / 2, capAlt, 0.55f);
             if (AIPilot* p = w.ai[size_t(id)].get()) { p->patrolCenter = point; p->patrolRadius = 3500; p->recover = false; }
             m.raid.push_back(id);
         }
-        const int enemyIsl = enemy == Nation::USN ? matanga : kolasa;
-        scramble(w, enemyIsl, enemy, 4, 150.0f, m.raid);
+        if (enemyField >= 0) scramble(w, enemyField, enemy, 4, 150.0f, m.raid);
         m.needKills = t == MissionType::AirfieldStrike ? 6 : cas ? 5 : 3;
+        const bool weLand = side == lander;
         m.objectiveText = shipping ? (fighter ? "Strafe the destroyers and torpedo boats, then land" : "Hit the biggest ship you can reach, then land")
-                        : cas ? (side == Nation::USN ? "Break the Japanese line in front of the Marines, then land" : "Hit the American beachhead, then land")
+                        : cas ? (weLand ? "Break the line in front of our troops, then land" : "Hit the beachhead, then land")
                               : "Destroy aircraft, fuel and guns on the airfield, then land";
         char buf[200];
         float br, rg; bearingRange(pl.pos, point, br, rg);
         std::snprintf(buf, sizeof buf, "%s: target bearing %03.0f, %.0f miles. %s", side == Nation::USN ? "Strike leader" : "Chutai leader", br, rg,
-                      shipping ? "Look for the cruiser." : cas ? "Watch the smoke for the front line." : "Flak will be heavy over the strip.");
+                      shipping ? (tgtShip >= 0 && w.ships[size_t(tgtShip)].speed == 0 ? "They are at anchor." : "Look for the cruiser.")
+                               : cas ? "Watch the smoke for the front line." : "Flak will be heavy over the strip.");
         w.say(buf, Msg::Radio);
         break;
     }
@@ -460,7 +579,10 @@ void setupMission(World& w, Mission& m, MissionType t, Type playerType, uint64_t
     }
 }
 
+static void updateCustom(World& w, Mission& m, float dt);
+
 void updateMission(World& w, Mission& m, float dt) {
+    if (m.custom) { updateCustom(w, m, dt); return; }
     m.time += dt;
     if (m.over) return;
     Aircraft& pl = w.ac(w.player);
@@ -562,7 +684,10 @@ void updateMission(World& w, Mission& m, float dt) {
     }
 }
 
+static std::string debriefCustom(const World& w, const Mission& m);
+
 std::string debrief(const World& w, const Mission& m) {
+    if (m.custom) return debriefCustom(w, m);
     const Aircraft& pl = w.ac(w.player);
     const Ship& home = w.ships[size_t(m.homeShip)];
     const Ship& foe = w.ships[size_t(m.targetShip)];
@@ -584,6 +709,319 @@ std::string debrief(const World& w, const Mission& m) {
                   w.stats.groundKills[us], w.stats.airGround[us], w.stats.playerGround, w.stats.groundKills[them], w.stats.troopLosses[int(Nation::USN)], w.stats.troopLosses[int(Nation::IJN)], w.stats.airTroops[us],
                   w.lso.lastGrade.empty() ? (m.landed ? "trapped" : "none") : w.lso.lastGrade.c_str(), pl.statusLine().c_str(), int(m.time) / 60, int(m.time) % 60);
     return buf;
+}
+
+// ---------------- scenarios from the editor ----------------
+void scenarioTerrain(World& w, const Scenario& sc) {
+    std::vector<int> home;
+    buildMap(w, sc.map, home, false, 1);
+    for (size_t i = 0; i < sc.items.size(); ++i) {
+        const ScItem& it = sc.items[i];
+        if (it.kind != ScKind::Island) continue;
+        char nm[32]; std::snprintf(nm, sizeof nm, "Island %zu", i + 1);
+        w.addIsland(it.name.empty() ? nm : it.name, it.side, it.pos, it.size, 4242 + uint64_t(i) * 31, it.airfield, it.style);
+    }
+}
+
+namespace {
+// the ship nearest a point (enemy of `side`), carriers first if one is within 6 km of it
+int shipNear(const World& w, Nation side, V3 p) {
+    int best = -1, bestCv = -1; float bd = 1e30f, bc = 6000;
+    for (const Ship& s : w.ships) {
+        if (s.side == side || s.sinking) continue;
+        const float d = len(V3{s.pos.x - p.x, 0, s.pos.z - p.z});
+        if (d < bd) { bd = d; best = s.id; }
+        if (s.carrier && d < bc) { bc = d; bestCv = s.id; }
+    }
+    return bestCv >= 0 ? bestCv : best;
+}
+// the middle of the nearest enemy camp or airfield (ground attacks without a target)
+V3 groundNear(const World& w, Nation side, V3 p) {
+    V3 best = p; float bd = 1e30f;
+    for (const GroundUnit& u : w.units) {
+        if (u.side == side || u.dead) continue;
+        const float d = len(V3{u.pos.x - p.x, 0, u.pos.z - p.z});
+        if (d < bd) { bd = d; best = u.pos; }
+    }
+    return best;
+}
+const char* typeWord(Type t, Nation side) {
+    switch (t) { case Type::F4U: return "Corsair"; case Type::SBD: return "Dauntless"; case Type::A6M: return side == Nation::IJN ? "Zeke" : "Zero"; default: return "Kate"; }
+}
+}  // namespace
+
+void setupScenario(World& w, Mission& m, const Scenario& sc, uint64_t seed) {
+    w = World{};
+    w.rng = Rng(seed);
+    m = Mission{};
+    m.custom = true; m.type = MissionType::FreeFlight; m.map = sc.map; m.aircraft = sc.player;
+    m.title = sc.name; m.briefing = sc.description;
+    m.goals = sc.goals; m.goalMet.assign(sc.goals.size(), false);
+    m.timeLimit = sc.timeLimit * 60.0f;
+    const MapDef& md = mapDef(sc.map);
+    const Nation side = sc.side(), enemy = enemyOf(side);
+    const V3 into{std::cos(sc.windFrom), 0, std::sin(sc.windFrom)};
+    w.wind = into * (-sc.windKts * kKnot);
+    // the land: the map's islands and garrisons, the scenario's own islands
+    std::vector<int> home;
+    buildMap(w, sc.map, home, sc.garrisons, seed);
+    for (size_t i = 0; i < sc.items.size(); ++i) {
+        const ScItem& it = sc.items[i];
+        if (it.kind != ScKind::Island) continue;
+        char nm[32]; std::snprintf(nm, sizeof nm, "Island %zu", i + 1);
+        const int il = w.addIsland(it.name.empty() ? nm : it.name, it.side, it.pos, it.size, 4242 + uint64_t(i) * 31, it.airfield, it.style);
+        if (it.garrison > 0) w.garrison(il, seed + 50 + i, it.garrison, 4, 2, it.airfield ? 8 : 0, true);
+    }
+    // the ships
+    if (sc.anchored)
+        for (int sd = 0; sd < 2; ++sd)
+            for (const AnchoredShip& a : md.anchored[sd]) {
+                const int id = w.addShip(a.cls, a.name, a.pos, a.heading, 0);
+                w.ships[size_t(id)].order = ShipOrder::Steady; w.ships[size_t(id)].speed = 0;
+            }
+    for (const ScItem& it : sc.items) {
+        switch (it.kind) {
+        case ScKind::Carrier: w.addCarrierGroup(it.side, it.pos, it.heading, it.kts, it.battleship, it.cruisers); break;
+        case ScKind::Surface: w.addSurfaceGroup(it.side, it.pos, it.heading, it.kts, it.cruisers, it.battleship); break;
+        case ScKind::Ship: {
+            const ShipClassDef& cd = shipClassDef(it.cls);
+            const std::string nm = it.name.empty() ? std::string(cd.side == Nation::USN ? "USS " : "IJN ") + cd.className + " (" + cd.code + ")" : it.name;
+            const int id = w.addShip(it.cls, nm, it.pos, it.heading, it.kts);
+            Ship& s = w.ships[size_t(id)];
+            if (it.kts <= 0) { s.order = ShipOrder::Steady; s.speed = 0; s.targetSpeed = 0; }
+            else { s.order = ShipOrder::Patrol; s.patrolCenter = it.pos; s.patrolRadius = 4000; }
+            break;
+        }
+        case ScKind::PtBoats: w.addPtBoats(it.side, it.count, it.pos, 1500); break;
+        default: break;
+        }
+    }
+    // ground units: infantry in squads of eight, the rest in a line across their heading
+    for (const ScItem& it : sc.items) {
+        if (it.kind != ScKind::Ground) continue;
+        const UnitDef& d = unitDef(it.unit);
+        const V3 f{std::cos(it.heading), 0, std::sin(it.heading)}, r{-f.z, 0, f.x};
+        for (int k = 0; k < it.count; ++k) {
+            const V3 at = it.pos + r * ((float(k) - float(it.count - 1) * 0.5f) * (d.infantry ? 30.0f : 25.0f));
+            if (w.groundHeight(at.x, at.z) <= 0.3f) continue;
+            const int il = w.islandAt(at.x, at.z);
+            if (d.infantry) w.addSquad(it.unit, at, it.heading, il, 8, {}, false);
+            else w.addUnit(it.unit, at, it.heading, il);
+        }
+    }
+    // the player
+    const int homeCv = w.carrierOf(side), foeCv = w.carrierOf(enemy);
+    w.player = w.spawn(sc.player, side, "You");
+    Aircraft& pl = w.ac(w.player);
+    pl.homeShip = homeCv;
+    if (homeCv >= 0) w.carrier = homeCv;
+    m.homeShip = homeCv; m.targetShip = foeCv;
+    const V3 homePos = homeCv >= 0 ? w.ships[size_t(homeCv)].pos : sc.startPos;
+    bool placed = false;
+    if (sc.start == StartKind::Deck && homeCv >= 0) {
+        Ship& cv = w.ships[size_t(homeCv)];
+        pl.placeOnDeck(cv.toWorld({cv.deckAft + 22, cv.deckY, 0}), cv.heading, cv.velocity());
+        pl.ctl.flaps = 0.5f; pl.flapPos = 0.5f;
+        placed = true;
+    } else if (sc.start == StartKind::Runway) {
+        float bd = 1e30f; const Runway* best = nullptr;
+        for (const Island& isl : w.islands)
+            if (isl.owner == side)
+                for (const Runway& rw : isl.runways) { const float d = len(V3{rw.a.x - sc.startPos.x, 0, rw.a.z - sc.startPos.z}); if (d < bd) { bd = d; best = &rw; } }
+        if (best) {
+            const V3 f = norm(V3{best->b.x - best->a.x, 0, best->b.z - best->a.z});
+            V3 pos = best->a + f * 40.0f; pos.y = std::max(0.0f, w.groundHeight(pos.x, pos.z));
+            pl.placeOnDeck(pos, best->heading, {});
+            pl.ctl.flaps = 0.5f; pl.flapPos = 0.5f;
+            placed = true;
+        }
+    }
+    if (!placed) {
+        V3 p = sc.startPos;
+        p.y = std::max(p.y, w.surfaceY(p.x, p.z) + 300.0f);
+        pl.placeFlying(p, sc.startHeading, (sc.player == Type::B5N ? 140 : sc.player == Type::SBD ? 150 : 180) * kKnot, 0.75f);
+        m.airborne = true;
+    }
+    {
+        auto p = pilotFor(w.player, sc.player == Type::SBD ? Role::DiveBomber : sc.player == Type::B5N ? Role::TorpedoBomber : Role::Patrol, 0.8f);
+        p->patrolCenter = homePos; p->cruiseAlt = std::max(1500.0f, sc.startPos.y); p->cruiseIas = 170 * kKnot; p->maxG = 6.0f; p->home = homePos;
+        p->targetShip = foeCv; p->launchAt = 2.0f;
+        if (sc.player == Type::F4U || sc.player == Type::A6M) p->role = Role::Fighter;
+        else if (placed) p->state = AIState::Approach;
+        w.ai[size_t(w.player)] = std::move(p);
+    }
+    // the flights: strikes first, so that escorts can find their charges
+    std::vector<int> leaders;   // first aircraft of each strike or ground-attack flight
+    std::vector<Nation> leaderSide;
+    std::vector<V3> leaderPos;
+    for (int pass = 0; pass < 2; ++pass)
+        for (size_t idx = 0; idx < sc.items.size(); ++idx) {
+            const ScItem& it = sc.items[idx];
+            if (it.kind != ScKind::Flight) continue;
+            const bool striker = it.job == FlightJob::Strike || it.job == FlightJob::Ground;
+            if ((pass == 0) != striker) continue;
+            const bool fighter = it.type == Type::F4U || it.type == Type::A6M;
+            const V3 fwd{std::cos(it.heading), 0, std::sin(it.heading)}, right{-fwd.z, 0, fwd.x};
+            const int cv = w.carrierOf(it.side);
+            const V3 base = cv >= 0 ? w.ships[size_t(cv)].pos : it.pos;
+            const float alt = std::max(it.pos.y, w.surfaceY(it.pos.x, it.pos.z) + 300.0f);
+            const float ias = fighter ? (it.job == FlightJob::Cap ? 180 : 190) * kKnot : (it.type == Type::B5N ? 140 : 150) * kKnot;
+            const V3 tgt = it.hasTarget ? it.target : it.pos + fwd * 20000.0f;
+            const int ship = it.job == FlightJob::Strike ? shipNear(w, it.side, tgt) : -1;
+            const V3 gp = it.job == FlightJob::Ground ? (it.hasTarget ? it.target : groundNear(w, it.side, it.pos)) : V3{};
+            int lead = -1, escortOf = -1;
+            if (it.job == FlightJob::Escort) {
+                float bd = 1e30f;
+                for (size_t k = 0; k < leaders.size(); ++k)
+                    if (leaderSide[k] == it.side) { const float d = len(leaderPos[k] - it.pos); if (d < bd) { bd = d; escortOf = leaders[k]; } }
+            }
+            const bool level = it.type == Type::B5N && it.job == FlightJob::Ground;
+            for (int i = 0; i < it.count; ++i) {
+                char nm[40];
+                if (it.name.empty()) std::snprintf(nm, sizeof nm, "%s %d", typeWord(it.type, it.side), i + 1);
+                else std::snprintf(nm, sizeof nm, "%s %d", it.name.c_str(), i + 1);
+                const int id = w.spawn(it.type, it.side, nm);
+                const int v = i % 3, row = i / 3;
+                const V3 off = fwd * (-50.0f * float(v != 0) - 150.0f * float(row)) + right * (v == 1 ? -40.0f : v == 2 ? 40.0f : 0.0f) + V3{0, -12.0f * float(row), 0};
+                const V3 at = V3{it.pos.x, alt, it.pos.z} + off;
+                Aircraft& a = w.ac(id);
+                if (level) { a.torpedoLoad = false; a.storeKg = 800; }
+                a.placeFlying(at, it.heading, ias, 0.8f);
+                a.homeShip = cv;
+                Role role = Role::Patrol;
+                switch (it.job) {
+                case FlightJob::Cap: role = Role::Patrol; break;
+                case FlightJob::Strike: role = fighter ? Role::Strafer : it.type == Type::SBD ? Role::DiveBomber : Role::TorpedoBomber; break;
+                case FlightJob::Ground: role = fighter ? Role::Strafer : it.type == Type::SBD ? Role::DiveBomber : Role::LevelBomber; break;
+                case FlightJob::Escort: role = escortOf >= 0 ? Role::Escort : Role::Fighter; break;
+                default: role = Role::Fighter; break;
+                }
+                auto p = pilotFor(id, role, it.skill);
+                p->cruiseAlt = alt; p->cruiseIas = ias; p->maxG = fighter ? 6.5f : 5.0f;
+                p->home = base; p->patrolCenter = it.pos; p->patrolRadius = 4000;
+                p->targetShip = ship; p->joinSide = (i % 2) ? 1.0f : -1.0f;
+                p->aimJitter = V3{w.rng.normal(), 0, w.rng.normal()} * (1.0f - it.skill) * 0.05f;
+                if (it.job == FlightJob::Ground) { p->groundAttack = true; p->groundPoint = gp; }
+                if (striker) p->state = AIState::Approach;
+                if (it.job == FlightJob::Escort && escortOf >= 0) {
+                    const V3 eo = fwd * (100.0f - 80.0f * float(i)) + right * (i % 2 ? 300.0f : -300.0f) + V3{0, 550.0f + 40.0f * float(i), 0};
+                    p->leader = escortOf; p->slot = w.ac(escortOf).rot.unrotate(eo);
+                    p->cruiseAlt = w.ac(escortOf).pos.y + 550;
+                } else if (lead >= 0) {
+                    p->leader = lead; p->slot = w.ac(lead).rot.unrotate(off);
+                }
+                if (lead < 0) lead = id;
+                w.ai[size_t(id)] = std::move(p);
+                (it.side == side ? m.friends : m.raid).push_back(id);
+            }
+            if (striker && lead >= 0) { leaders.push_back(lead); leaderSide.push_back(it.side); leaderPos.push_back(it.pos); }
+        }
+    for (const Ship& s : w.ships) if (s.side == enemy) ++m.enemyShips0;
+    m.objectiveText.clear();
+    for (const ScGoal& g : m.goals) {
+        char b[80];
+        if (g.kind == GoalKind::Defend || g.kind == GoalKind::Land) std::snprintf(b, sizeof b, "%s", goalName(g.kind));
+        else std::snprintf(b, sizeof b, "%s: %d", goalName(g.kind), g.count);
+        if (!m.objectiveText.empty()) m.objectiveText += "; ";
+        m.objectiveText += b;
+    }
+    w.say(sc.name, Msg::Radio);
+}
+
+static void updateCustom(World& w, Mission& m, float dt) {
+    m.time += dt;
+    if (m.over) return;
+    Aircraft& pl = w.ac(w.player);
+    const Nation side = pl.side, enemy = enemyOf(side);
+    if (!m.airborne && pl.status == Status::Flying && pl.altitude > 20) { m.airborne = true; w.say("Airborne.", Msg::Info); }
+    // down safely: a wire on one of our carriers, or stopped on one of our strips
+    if (m.airborne && !m.landed) {
+        if (pl.trappedWire >= 0 && pl.status == Status::Trapped && pl.carrierId >= 0 &&
+            w.ships[size_t(pl.carrierId)].side == side && len(pl.vel - w.ships[size_t(pl.carrierId)].velocity()) < 2.0f) {
+            m.landed = true; w.say(w.ships[size_t(pl.carrierId)].name + ": Welcome aboard.", Msg::Good);
+        }
+        int isl = -1;
+        if (pl.status == Status::OnDeck && pl.carrierId < 0 && w.isRunway(pl.pos.x, pl.pos.z, &isl) && w.islands[size_t(isl)].owner == side && len(pl.vel) < 3.0f) {
+            m.landed = true; w.say(w.islands[size_t(isl)].name + " tower: Down and safe.", Msg::Good);
+        }
+    }
+    // the goals
+    int sunk = 0;
+    for (const Ship& s : w.ships) if (s.side == enemy && s.sinking) ++sunk;
+    bool ownCarrierLost = false, raidLive = false;
+    for (const Ship& s : w.ships) if (s.side == side && s.carrier && s.sinking) ownCarrierLost = true;
+    for (int id : m.raid) { const Aircraft& a = w.ac(id); if (a.alive() && !w.doomed(a) && a.status == Status::Flying && a.bombAboard) raidLive = true; }
+    bool allButLand = true, hasLand = false, failed = false;
+    for (size_t i = 0; i < m.goals.size(); ++i) {
+        const ScGoal& g = m.goals[i];
+        bool met = false;
+        switch (g.kind) {
+        case GoalKind::SinkShips: met = sunk >= g.count; break;
+        case GoalKind::AirKills: met = w.stats.kills[int(side)] >= g.count; break;
+        case GoalKind::GroundKills: met = w.stats.groundKills[int(side)] >= g.count; break;
+        case GoalKind::Defend: met = !ownCarrierLost && !raidLive && m.time > 30; failed |= ownCarrierLost; break;
+        case GoalKind::Survive: met = m.time >= float(g.count) * 60.0f; break;
+        case GoalKind::Land: met = m.landed; hasLand = true; break;
+        default: break;
+        }
+        if (g.kind != GoalKind::Land && met && !m.goalMet[i]) {
+            char b[120]; std::snprintf(b, sizeof b, "Done: %s", goalName(g.kind));
+            w.say(b, Msg::Good);
+        }
+        if (g.kind != GoalKind::Land) {
+            if (g.kind == GoalKind::Defend) { if (!m.goalMet[i] && met) m.goalMet[i] = true; if (ownCarrierLost) m.goalMet[i] = false; }
+            else if (met) m.goalMet[i] = true;
+            if (!m.goalMet[i]) allButLand = false;
+        } else m.goalMet[i] = met;
+    }
+    if (!m.objective && allButLand && !m.goals.empty()) {
+        m.objective = true;
+        w.say(hasLand ? "All goals done. Now get her down safely." : "All goals done.", Msg::Good);
+    }
+    if (m.endTimer < 0) {
+        if (m.objective && (!hasLand || m.landed)) m.endTimer = 6;
+        if (failed) { m.endTimer = 8; w.say("The carrier is lost.", Msg::Bad); }
+        if (m.timeLimit > 0 && m.time > m.timeLimit) { m.endTimer = 1; w.say("Time is up.", Msg::Warn); }
+        if (!pl.alive() || pl.pilot.bailedOut || pl.pilot.dead) m.endTimer = 6;
+    }
+    if (m.endTimer >= 0) {
+        m.endTimer -= dt;
+        if (m.endTimer <= 0) {
+            m.over = true;
+            bool all = !m.goals.empty() && !failed;
+            for (size_t i = 0; i < m.goals.size(); ++i) all = all && m.goalMet[i];
+            m.success = all && pl.alive() && !pl.pilot.dead;
+            if (pl.pilot.dead) m.result = "Killed in action.";
+            else if (pl.status == Status::Ditched) m.result = "Ditched. Picked up by a destroyer.";
+            else if (pl.pilot.bailedOut) m.result = "Bailed out.";
+            else if (pl.status == Status::Crashed) m.result = "Crashed.";
+            else if (m.success) m.result = "Every goal met.";
+            else if (failed) m.result = "The carrier went down.";
+            else m.result = "Not every goal met.";
+        }
+    }
+}
+
+static std::string debriefCustom(const World& w, const Mission& m) {
+    const Aircraft& pl = w.ac(w.player);
+    const int us = int(pl.side), them = 1 - us;
+    std::string out = m.result + "\n\n" + m.title + "\n";
+    for (size_t i = 0; i < m.goals.size(); ++i) {
+        char b[120];
+        const ScGoal& g = m.goals[i];
+        if (g.kind == GoalKind::Defend || g.kind == GoalKind::Land) std::snprintf(b, sizeof b, "  [%s] %s\n", m.goalMet[i] ? "x" : " ", goalName(g.kind));
+        else std::snprintf(b, sizeof b, "  [%s] %s: %d\n", m.goalMet[i] ? "x" : " ", goalName(g.kind), g.count);
+        out += b;
+    }
+    int sunk = 0, lost = 0;
+    for (const Ship& s : w.ships) { if (int(s.side) == them && s.sinking) ++sunk; if (int(s.side) == us && s.sinking) ++lost; }
+    char buf[600];
+    std::snprintf(buf, sizeof buf,
+                  "\nAircraft: %s   Your kills: %d\nEnemy aircraft destroyed: %d   Ours lost: %d\nEnemy ships sunk: %d of %d   Ours sunk: %d\n"
+                  "Ground targets destroyed: %d (%d yours)\nYour aircraft: %s\nFlight time %d:%02d",
+                  pl.def->name, pl.kills, w.stats.losses[them], w.stats.losses[us], sunk, m.enemyShips0, lost,
+                  w.stats.groundKills[us], w.stats.playerGround, pl.statusLine().c_str(), int(m.time) / 60, int(m.time) % 60);
+    return out + buf;
 }
 
 } // namespace pac

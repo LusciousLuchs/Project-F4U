@@ -475,7 +475,7 @@ void World::stepShips(float dt) {
             if (s.hull == HullType::PT) s.fires.push_back({{0, s.deckY, 0}, 1.0f});
         }
         s.speed = approach(s.speed, s.targetSpeed, (s.hull == HullType::PT ? 0.6f : s.hull == HullType::DD ? 0.15f : 0.08f) * dt);
-        s.pos += s.forward() * (s.speed * dt);
+        advance(s.pos, s.posErr, s.forward() * (s.speed * dt));
         const float sinkDepth = s.hull == HullType::PT ? 4.0f : 20.0f;
         s.pos.y = s.heave - (s.sinking ? std::min(sinkDepth, (0.12f - s.integrity) * 40.0f + 2.0f) : 0);
         if (s.sinking) s.integrity -= dt * (s.hull == HullType::PT ? 0.004f : 0.0004f);

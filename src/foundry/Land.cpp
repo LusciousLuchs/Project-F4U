@@ -32,6 +32,8 @@ Color surfaceColor(Surface s, float jitter) {
     case Surface::Road: c = Color(0.74f, 0.69f, 0.56f); break;
     case Surface::Rock: c = Color(0.42f, 0.40f, 0.36f); break;
     case Surface::Camp: c = Color(0.56f, 0.51f, 0.38f); break;
+    case Surface::Ash: c = Color(0.25f, 0.23f, 0.22f); break;       // black volcanic sand and ash
+    case Surface::Farm: c = Color(0.52f, 0.60f, 0.28f); break;      // cane and rice
     default: c = Color(0.3f, 0.3f, 0.3f); break;
     }
     const float k = 0.9f + 0.2f * jitter;
@@ -182,8 +184,34 @@ IslandMesh Land::Impl::build(const Island& isl) {
                 const float h00 = isl.h[size_t(iz * n + ix)], h10 = isl.h[size_t(iz * n + ix + 1)];
                 const float h01 = isl.h[size_t((iz + 1) * n + ix)], h11 = isl.h[size_t((iz + 1) * n + ix + 1)];
                 if (std::max(std::max(h00, h10), std::max(h01, h11)) < -0.4f) continue;   // under the (opaque) sea
+            if (isl.hiddenQuad(ix, iz)) continue;                                    // a detail window draws it
                 vtx(ix, iz); vtx(ix + 1, iz); vtx(ix + 1, iz + 1);
                 vtx(ix, iz); vtx(ix + 1, iz + 1); vtx(ix, iz + 1);
+            }
+        // on a coarse grid a cell is wider than the runway: lay the strip over the ground in 40 m pieces
+        if (isl.cell > 30)
+            for (const Runway& rw : isl.runways) {
+                const V3 f = norm(V3{rw.b.x - rw.a.x, 0, rw.b.z - rw.a.z}), r{-f.z, 0, f.x};
+                const float L = len(V3{rw.b.x - rw.a.x, 0, rw.b.z - rw.a.z});
+                const int segs = std::max(1, int(L / 40.0f));
+                auto at = [&](float t, float side) {
+                    const V3 p = rw.a + f * t + r * (side * rw.halfWidth);
+                    return G(V3{p.x - isl.center.x, isl.heightAt(p.x, p.z) + 0.35f, p.z - isl.center.z});
+                };
+                const rl::Vector3 up = G(V3{0, 1, 0});
+                // wound like the terrain's squares: compare the sign of the cross product's vertical
+                auto crossY = [](rl::Vector3 p, rl::Vector3 q, rl::Vector3 r) {
+                    const float ax = q.x - p.x, az = q.z - p.z, bx = r.x - p.x, bz = r.z - p.z;
+                    return az * bx - ax * bz;
+                };
+                const float ref = crossY(local(0, 0, 0), local(1, 0, 0), local(1, 1, 0));
+                for (int k = 0; k < segs; ++k) {
+                    const float t0 = L * float(k) / float(segs), t1 = L * float(k + 1) / float(segs);
+                    const Color c = surfaceColor(Surface::Runway, hashf(k, isl.id, 31));
+                    const rl::Vector3 A = at(t0, -1), B = at(t1, -1), C = at(t1, 1), D = at(t0, 1);
+                    if ((crossY(A, B, C) > 0) == (ref > 0)) { b.vert(A, up, c); b.vert(B, up, c); b.vert(C, up, c); b.vert(A, up, c); b.vert(C, up, c); b.vert(D, up, c); }
+                    else { b.vert(A, up, c); b.vert(C, up, c); b.vert(B, up, c); b.vert(A, up, c); b.vert(D, up, c); b.vert(C, up, c); }
+                }
             }
         if (!b.empty()) out.terrain = b.finish();
     }
@@ -207,7 +235,7 @@ IslandMesh Land::Impl::build(const Island& isl) {
             b.vert(jl(ix, iz, top(ix, iz)), G(norm(V3{-gx * 0.5f, 1, -gz * 0.5f})), Color(0.15f * k, 0.28f * k, 0.10f * k));
         };
         auto sq = [&](int ix, int iz) {
-            return ix >= 0 && iz >= 0 && ix < n - 1 && iz < n - 1 && jungle(isl, iz * n + ix) && jungle(isl, iz * n + ix + 1) &&
+            return ix >= 0 && iz >= 0 && ix < n - 1 && iz < n - 1 && !isl.hiddenQuad(ix, iz) && jungle(isl, iz * n + ix) && jungle(isl, iz * n + ix + 1) &&
                    jungle(isl, (iz + 1) * n + ix) && jungle(isl, (iz + 1) * n + ix + 1);
         };
         auto wall = [&](int ax, int az, int bx, int bz, V3 outward) {
@@ -247,6 +275,7 @@ IslandMesh Land::Impl::build(const Island& isl) {
                 const float h10 = isl.h[size_t(iz * n + ix + 1)], h01 = isl.h[size_t((iz + 1) * n + ix)];
                 const float lo = std::min(std::min(h00, h10), std::min(h01, h11)), hi = std::max(std::max(h00, h10), std::max(h01, h11));
                 if (hi < -4.0f || lo > 0.0f) continue;
+                if (isl.hiddenQuad(ix, iz)) continue;
                 rv(ix, iz); rv(ix + 1, iz); rv(ix + 1, iz + 1);
                 rv(ix, iz); rv(ix + 1, iz + 1); rv(ix, iz + 1);
             }
@@ -271,6 +300,7 @@ IslandMesh Land::Impl::build(const Island& isl) {
             const int i = iz * n + ix;
             const float can = float(isl.canopy[size_t(i)]), h = isl.h[size_t(i)];
             if (can <= 0 || h <= 0) continue;
+            if (!isl.hidden.empty() && isl.hidden[size_t(i)]) continue;   // the detail window has its own
             const Surface s = Surface(isl.surf[size_t(i)]);
             const float jx = (hashf(ix, iz, 3) - 0.5f) * isl.cell * 0.8f, jz = (hashf(ix, iz, 4) - 0.5f) * isl.cell * 0.8f;
             const float x = -isl.half + float(ix) * isl.cell + jx, z = -isl.half + float(iz) * isl.cell + jz;

@@ -56,7 +56,7 @@ bool writeWav(const std::string& path, const std::vector<float>& st) {
     return true;
 }
 
-struct Scenario {
+struct SoundCase {
     const char* name; const char* what;
     float seconds;
     std::function<void(World&, Mission&, CameraState&)> setup;
@@ -65,7 +65,7 @@ struct Scenario {
     bool customCamera = false;
 };
 
-void render(const Scenario& sc, const std::string& dir) {
+void render(const SoundCase& sc, const std::string& dir) {
     World w; Mission m; CameraState cam; PointerState ptr;
     sc.setup(w, m, cam);
     SoundSynth syn{float(kRate)};
@@ -116,8 +116,8 @@ void skipUntil(World& w, Mission& m, float maxSeconds, const std::function<bool(
     for (int i = 0; i < int(maxSeconds / kDt) && !cond(); ++i) { w.step(kDt); if (m.type != MissionType::COUNT) updateMission(w, m, kDt); }
 }
 
-std::vector<Scenario> scenarios() {
-    std::vector<Scenario> v;
+std::vector<SoundCase> scenarios() {
+    std::vector<SoundCase> v;
     const MissionType none = MissionType::COUNT;
 
     v.push_back({"launch", "F4U deck launch from the cockpit: start-up idle, run-up, the deck run, climb-out, gear up", 30,
@@ -308,7 +308,7 @@ int main(int argc, char** argv) {
     if (std::strcmp(argv[1], "engine") == 0) return engineLab(argc, argv);
     if (std::strcmp(argv[1], "patch") == 0) return patchLab(argc, argv);
     const std::string dir = argv[1];
-    for (const Scenario& sc : scenarios()) {
+    for (const SoundCase& sc : scenarios()) {
         bool want = argc == 2;
         for (int i = 2; i < argc; ++i) want |= std::strcmp(argv[i], sc.name) == 0;
         if (want) render(sc, dir);

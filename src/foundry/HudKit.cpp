@@ -66,7 +66,26 @@ void FdHud::roundRect(float x, float y, float w, float h, float radius, Color c)
 void FdHud::triangle(Vector2 a, Vector2 b, Vector2 c, Color k) {
     const float area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
     if (std::fabs(area) < 0.01f) return;
-    rl::DrawTriangle(V(a), V(b), V(c), C(k));
+    if (area > 0) rl::DrawTriangle(V(a), V(b), V(c), C(k));
+    else rl::DrawTriangle(V(a), V(c), V(b), C(k));   // the same winding as the rectangles
+}
+
+namespace {
+struct EdTex { rl::Texture2D t{}; uint32_t version = 0; bool ok = false; };
+EdTex gEdTex[2];
+}
+void FdHud::image(int slot, const EdImage& img, float x, float y, float w, float h, float u0, float v0, float u1, float v1) {
+    if (img.w <= 0 || img.h <= 0 || img.rgba.empty()) return;
+    EdTex& t = gEdTex[slot & 1];
+    if (!t.ok || t.version != img.version) {
+        if (t.ok) rl::UnloadTexture(t.t);
+        rl::Image im{const_cast<uint8_t*>(img.rgba.data()), img.w, img.h, 1, rl::PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
+        t.t = rl::LoadTextureFromImage(im);
+        rl::SetTextureFilter(t.t, rl::TEXTURE_FILTER_BILINEAR);
+        t.version = img.version; t.ok = true;
+    }
+    const float iw = float(img.w), ih = float(img.h);
+    rl::DrawTexturePro(t.t, {u0 * iw, v0 * ih, (u1 - u0) * iw, (v1 - v0) * ih}, {x, y, w, h}, {0, 0}, 0.0f, rl::Color{255, 255, 255, 255});
 }
 void FdHud::gradientV(float x, float y, float w, float h, Color top, Color bottom) {
     rl::DrawRectangleGradientV(int(x), int(y), int(w), int(h), C(top), C(bottom));

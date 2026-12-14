@@ -16,6 +16,7 @@
 #include <godot_cpp/classes/viewport_texture.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
 
+#include <cstdlib>
 #include <cstring>
 
 namespace fd {
@@ -51,15 +52,74 @@ void FlightDeck::start(MissionType t, Type ac, bool autopilot) {
     audio_.reset();
     g.w = World();
     g.m = Mission();
-    setupMission(g.w, g.m, t, ac, g.seed++);
+    setupMission(g.w, g.m, t, ac, g.seed++, MapId(g.mapSel));
     g.w.playerAutopilot = autopilot;
     g.current = t; g.currentAc = ac;
+    g.custom = false; g.fromEditor = false;
     const View keep = g.mode == Mode::Menu ? View::Chase : g.cam.view;
     g.cam = CameraState();
     g.cam.view = keep;
     g.hs.paused = false; g.hs.damagePanel = false; g.hs.flashTime = 0; g.hs.timeScale = 1; g.hs.bailConfirm = 0;
     g.sp = g.sr = g.sy = 0; g.lastMarks = 0;
     g.mode = Mode::Flying;
+}
+
+void FlightDeck::startScenario(const Scenario& sc, bool fromEditor) {
+    Game& g = *g_;
+    scene_.clear();
+    audio_.reset();
+    g.w = World();
+    g.m = Mission();
+    setupScenario(g.w, g.m, sc, g.seed++);
+    g.custom = true; g.fromEditor = fromEditor; g.flying = sc;
+    g.currentAc = sc.player;
+    g.cam = CameraState();
+    g.cam.view = View::Chase;
+    g.hs.paused = false; g.hs.damagePanel = false; g.hs.flashTime = 0; g.hs.timeScale = 1; g.hs.bailConfirm = 0;
+    g.sp = g.sr = g.sy = 0; g.lastMarks = 0;
+    g.mode = Mode::Flying;
+    setMouseStick(false);
+}
+
+void FlightDeck::openEditor(const Scenario& sc, const std::string& path) {
+    Game& g = *g_;
+    FdHud* hud = hud_;
+    g.editor.measure = [hud](const std::string& s, float size) { return hud->measure(s.c_str(), int(size)); };
+    g.editor.open(sc, path);
+    g.mode = Mode::Editor;
+    setMouseStick(false);
+    audio_.reset();
+}
+
+// Back from the editor: the custom list, with what was being edited chosen.
+void FlightDeck::leaveEditor() {
+    Game& g = *g_;
+    const std::string path = g.editor.path();
+    g.customs = listScenarios();
+    g.customSel = 0;
+    for (size_t i = 0; i < g.customs.size(); ++i) if (!path.empty() && g.customs[i].path == path) g.customSel = int(i);
+    g.menuStep = 4; g.topSel = 2;
+    g.fromEditor = false;
+    attract();
+}
+
+void FlightDeck::editorFrame(float dt) {
+    Game& g = *g_;
+    Input* in = Input::get_singleton();
+    EditorInput ei;
+    const Vector2 mp = get_viewport()->get_mouse_position();
+    ei.mx = mp.x; ei.my = mp.y; ei.wheel = ptr_.wheel;
+    ei.left = in->is_mouse_button_pressed(MOUSE_BUTTON_LEFT);
+    ei.right = in->is_mouse_button_pressed(MOUSE_BUTTON_RIGHT);
+    ei.middle = in->is_mouse_button_pressed(MOUSE_BUTTON_MIDDLE);
+    ei.ctrl = in->is_key_pressed(KEY_CTRL);
+    ei.shift = in->is_key_pressed(KEY_SHIFT);
+    ei.keys = edKeys_;
+    ei.text = edText_;
+    const Vector2 sz = hud_->get_size();
+    g.editor.update(ei, dt, sz.x, sz.y);
+    if (g.editor.wantPlay) { g.editor.wantPlay = false; startScenario(g.editor.scenario(), true); }
+    else if (g.editor.wantExit) { g.editor.wantExit = false; leaveEditor(); }
 }
 
 void FlightDeck::attract() {
@@ -95,7 +155,8 @@ void FlightDeck::_ready() {
     // command line
     Game& g = *g_;
     const PackedStringArray args = OS::get_singleton()->get_cmdline_user_args();
-    String missionKey, acKey = "f4u", viewArg;
+    String missionKey, acKey = "f4u", viewArg, mapKeyArg, scenarioPath;
+    bool editorArg = false;
     bool acGiven = false;
     int menuStep = -1;
     bool autopilot = false, damage = false, help = false;
@@ -118,6 +179,9 @@ void FlightDeck::_ready() {
             if (f.size() == 6) { fixedCam_ = true; fixedEye_ = {float(f[0]), float(f[1]), float(f[2])}; fixedAt_ = {float(f[3]), float(f[4]), float(f[5])}; }
         }
         else if (a == "--menu-step" && hasNext) menuStep = int(args[++i].to_int());
+        else if (a == "--map" && hasNext) mapKeyArg = args[++i];
+        else if (a == "--scenario" && hasNext) scenarioPath = args[++i];
+        else if (a == "--editor") editorArg = true;
         else if (a == "--autopilot") autopilot = true;
         else if (a == "--damage") damage = true;
         else if (a == "--help-overlay") help = true;
@@ -126,15 +190,39 @@ void FlightDeck::_ready() {
     const Type ac = typeFromKey(acKey.utf8().get_data(), &okAc);
     g.acSel = okAc ? int(ac) : 0;
     g.side = aircraftDef(Type(g.acSel)).nation == Nation::USN ? 0 : 1;
-    if (okAc && acGiven) g.menuStep = 2;   // an aircraft named on the command line: straight to the missions
-    if (menuStep >= 0) g.menuStep = std::min(menuStep, 2);
+    g.topSel = g.side;
+    if (!mapKeyArg.is_empty()) {
+        bool okMap = true;
+        const MapId mp = mapFromKey(mapKeyArg.utf8().get_data(), &okMap);
+        if (okMap) g.mapSel = int(mp);
+        else UtilityFunctions::push_warning("Flight Deck: unknown map ", mapKeyArg);
+    }
+    if (okAc && acGiven) g.menuStep = 3;   // an aircraft named on the command line: straight to the missions
+    if (menuStep >= 0) g.menuStep = std::min(menuStep, 4);
+    if (g.menuStep == 4) { g.customs = listScenarios(); g.topSel = 2; }
     attract();
+    if (!scenarioPath.is_empty() || editorArg) {
+        Scenario sc = newScenario(MapId(g.mapSel), Type(g.acSel));
+        const std::string sp = scenarioPath.utf8().get_data();
+        std::string err;
+        bool loaded = true;
+        if (!sp.empty()) {
+            if (sp.rfind("example:", 0) == 0) {
+                const size_t k = size_t(std::atoi(sp.c_str() + 8));
+                if (k < exampleScenarios().size()) sc = exampleScenarios()[k];
+                else loaded = false;
+            } else loaded = loadScenario(sc, sp, &err);
+            if (!loaded) UtilityFunctions::push_warning("Flight Deck: cannot load ", scenarioPath, " ", err.c_str());
+        }
+        if (editorArg) openEditor(sc, loaded && sp.rfind("example:", 0) != 0 ? sp : std::string());
+        else if (loaded) { startScenario(sc, false); g.w.playerAutopilot = autopilot; }
+    }
     updater_ = memnew(Updater);
     add_child(updater_);
     updater_->setup(g_.get(), args);
-    if (!missionKey.is_empty()) {
+    if (!missionKey.is_empty() || (!scenarioPath.is_empty() && !editorArg)) {
         for (int t = 0; t < int(MissionType::COUNT); ++t)
-            if (missionKey == missionInfo(MissionType(t)).key) { g.sel = t; g.menuStep = 2; start(MissionType(t), Type(g.acSel), autopilot); }
+            if (missionKey == missionInfo(MissionType(t)).key) { g.sel = t; g.menuStep = 3; start(MissionType(t), Type(g.acSel), autopilot); }
         if (g.mode != Mode::Flying) UtilityFunctions::push_warning("Flight Deck: unknown mission ", missionKey);
         if (!viewArg.is_empty()) g.cam.view = viewFromName(viewArg);
         if (otherIdx >= 0) g.cam.otherIdx = otherIdx;
@@ -153,6 +241,19 @@ void FlightDeck::_ready() {
 
 void FlightDeck::_input(const Ref<InputEvent>& ev) {
     if (auto* k = Object::cast_to<InputEventKey>(ev.ptr())) {
+        if (k->is_pressed() && g_->mode == Mode::Editor) {
+            int code = int(k->get_physical_keycode());
+            if (code == 0) code = int(k->get_keycode());
+            const std::pair<int, EdKey> map[] = {
+                {KEY_UP, EdKey::Up}, {KEY_DOWN, EdKey::Down}, {KEY_LEFT, EdKey::Left}, {KEY_RIGHT, EdKey::Right},
+                {KEY_ENTER, EdKey::Enter}, {KEY_KP_ENTER, EdKey::Enter}, {KEY_ESCAPE, EdKey::Escape},
+                {KEY_BACKSPACE, EdKey::Backspace}, {KEY_DELETE, EdKey::Delete}, {KEY_TAB, EdKey::Tab}, {KEY_F5, EdKey::F5},
+                {KEY_PAGEUP, EdKey::PageUp}, {KEY_PAGEDOWN, EdKey::PageDown}, {KEY_S, EdKey::S}, {KEY_Z, EdKey::Z},
+                {KEY_D, EdKey::D}, {KEY_N, EdKey::N}};
+            for (const auto& [kc, e] : map) if (code == kc) edKeys_.push_back(e);
+            const char32_t u = char32_t(k->get_unicode());
+            if (u >= 32 && !k->is_ctrl_pressed()) edText_ += u;
+        }
         if (k->is_pressed() && !k->is_echo()) {
             int code = int(k->get_physical_keycode());
             if (code == 0) code = int(k->get_keycode());
@@ -291,48 +392,34 @@ void FlightDeck::playerInput(float dt) {
     c.fire = held(KEY_SPACE) || lmb || (pad && in->get_joy_axis(0, JOY_AXIS_TRIGGER_RIGHT) > 0.5f);
 }
 
-// The menu: pick a side, then one of that side's aircraft, then a mission. Up/Down chooses, Enter (or Right)
-// goes on, Esc (or Left, Backspace) goes back; Esc on the first step quits.
+// The menu: a side, its aircraft, a map, a mission; or the custom scenarios; or the editor (GameState: menuInput).
+// Up/Down chooses, Enter (or Right) goes on, Esc (or Left, Backspace) goes back; Esc on the first step quits.
 void FlightDeck::menuInput() {
     Game& g = *g_;
-    const bool up = pressed(KEY_UP) || pressed(KEY_W) || joyPressed(JOY_BUTTON_DPAD_UP);
-    const bool down = pressed(KEY_DOWN) || pressed(KEY_S) || joyPressed(JOY_BUTTON_DPAD_DOWN);
-    const bool next = pressed(KEY_ENTER) || pressed(KEY_KP_ENTER) || pressed(KEY_RIGHT) || pressed(KEY_D) ||
-                      joyPressed(JOY_BUTTON_A) || joyPressed(JOY_BUTTON_DPAD_RIGHT);
-    const bool back = pressed(KEY_ESCAPE) || pressed(KEY_LEFT) || pressed(KEY_BACKSPACE) ||
-                      joyPressed(JOY_BUTTON_B) || joyPressed(JOY_BUTTON_DPAD_LEFT);
+    MenuKeys k;
+    k.up = pressed(KEY_UP) || pressed(KEY_W) || joyPressed(JOY_BUTTON_DPAD_UP);
+    k.down = pressed(KEY_DOWN) || pressed(KEY_S) || joyPressed(JOY_BUTTON_DPAD_DOWN);
+    k.fly = pressed(KEY_ENTER) || pressed(KEY_KP_ENTER) || joyPressed(JOY_BUTTON_A);
+    k.next = k.fly || pressed(KEY_RIGHT) || pressed(KEY_D) || joyPressed(JOY_BUTTON_DPAD_RIGHT);
+    k.back = pressed(KEY_ESCAPE) || pressed(KEY_LEFT) || pressed(KEY_BACKSPACE) || joyPressed(JOY_BUTTON_B) || joyPressed(JOY_BUTTON_DPAD_LEFT);
+    k.quit = pressed(KEY_ESCAPE) || joyPressed(JOY_BUTTON_B);
+    k.flyAuto = pressed(KEY_A) || joyPressed(JOY_BUTTON_Y);
+    k.edit = pressed(KEY_E);
+    k.newOne = pressed(KEY_N);
     if (pressed(KEY_F9)) g.hs.help = !g.hs.help;
     if (pressed(KEY_U)) updater_->install();
-    const std::vector<int> mine = sideAircraft(g.side);
-    switch (g.menuStep) {
-    case 0:
-        if (up || down) {
-            g.side = 1 - g.side;
-            const std::vector<int> l = sideAircraft(g.side);
-            if (!l.empty()) g.acSel = l.front();
-        }
-        if (next) g.menuStep = 1;
-        else if (pressed(KEY_ESCAPE) || joyPressed(JOY_BUTTON_B)) quitting_ = true;
-        break;
-    case 1: {
-        int i = 0;
-        for (size_t k = 0; k < mine.size(); ++k) if (mine[k] == g.acSel) i = int(k);
-        const int n = int(mine.size());
-        if (down) g.acSel = mine[size_t((i + 1) % n)];
-        if (up) g.acSel = mine[size_t((i + n - 1) % n)];
-        if (next) g.menuStep = 2;
-        else if (back) g.menuStep = 0;
+    switch (fd::menuInput(g, k)) {
+    case MenuAct::Quit: quitting_ = true; break;
+    case MenuAct::Fly: start(MissionType(g.sel), Type(g.acSel), false); break;
+    case MenuAct::FlyAuto: start(MissionType(g.sel), Type(g.acSel), true); break;
+    case MenuAct::PlayCustom: startScenario(g.customs[size_t(g.customSel)].sc, false); break;
+    case MenuAct::EditCustom: {
+        const ScenarioEntry& e = g.customs[size_t(g.customSel)];
+        openEditor(e.sc, e.example || !e.ok ? std::string() : e.path);
         break;
     }
-    default: {
-        const int n = int(MissionType::COUNT);
-        if (down) g.sel = (g.sel + 1) % n;
-        if (up) g.sel = (g.sel + n - 1) % n;
-        if (pressed(KEY_ENTER) || pressed(KEY_KP_ENTER) || joyPressed(JOY_BUTTON_A)) start(MissionType(g.sel), Type(g.acSel), false);
-        else if (pressed(KEY_A) || joyPressed(JOY_BUTTON_Y)) start(MissionType(g.sel), Type(g.acSel), true);
-        else if (back) g.menuStep = 1;
-        break;
-    }
+    case MenuAct::NewScenario: openEditor(newScenario(MapId(g.mapSel), Type(g.acSel)), ""); break;
+    default: break;
     }
 }
 
@@ -350,7 +437,9 @@ void FlightDeck::_process(double delta) {
     if (hs.flashTime > 0) hs.flashTime -= frameDt;
     if (hs.bailConfirm > 0) hs.bailConfirm -= frameDt;
 
-    if (g.mode == Mode::Menu) {
+    if (g.mode == Mode::Editor) {
+        editorFrame(frameDt);
+    } else if (g.mode == Mode::Menu) {
         g.menuTime += frameDt;
         menuInput();
         if (g.mode == Mode::Menu && quitting_) { get_tree()->quit(); return; }
@@ -359,15 +448,15 @@ void FlightDeck::_process(double delta) {
             if (g.m.over || g.m.time > 200) attract();
         }
     } else {
-        if (pressed(KEY_ESCAPE)) attract();
+        if (pressed(KEY_ESCAPE)) { if (g.fromEditor) { g.mode = Mode::Editor; audio_.reset(); setMouseStick(false); } else attract(); }
         else {
             commonKeys();
             if (g.mode == Mode::Flying) playerInput(frameDt);
             if (g.mode == Mode::Debrief) {
-                if (pressed(KEY_ENTER) || pressed(KEY_KP_ENTER)) attract();
-                else if (pressed(KEY_R)) start(g.current, g.currentAc, g.w.playerAutopilot);
+                if (pressed(KEY_ENTER) || pressed(KEY_KP_ENTER)) { if (g.fromEditor) { g.mode = Mode::Editor; audio_.reset(); } else attract(); }
+                else if (pressed(KEY_R)) { if (g.custom) startScenario(g.flying, g.fromEditor); else start(g.current, g.currentAc, g.w.playerAutopilot); }
             }
-            if (!hs.paused && g.mode != Mode::Menu) {
+            if (!hs.paused && g.mode != Mode::Menu && g.mode != Mode::Editor) {
                 const float simDt = frameDt * float(hs.timeScale);
                 g.w.update(simDt);
                 updateMission(g.w, g.m, simDt);
@@ -392,10 +481,10 @@ void FlightDeck::_process(double delta) {
     }
     scene_.sync(g.w, g.cam, g.w.time);
     hs.inCloud = scene_.inCloud();
-    audio_.update(g.w, g.cam, frameDt, hs.paused || g.mode == Mode::Menu);
+    audio_.update(g.w, g.cam, frameDt, hs.paused || g.mode == Mode::Menu || g.mode == Mode::Editor);
     hud_->queue_redraw();
 
-    pressed_.clear(); joyPressed_.clear();
+    pressed_.clear(); joyPressed_.clear(); edKeys_.clear(); edText_.clear();
     ptr_ = PointerState();
     if (shotFrame_ >= 0 && frame_ == shotFrame_ && !shotPath_.is_empty()) {
         // the viewport texture still holds the previous frame here; good enough for a headless check

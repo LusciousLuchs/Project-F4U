@@ -3,6 +3,7 @@
 // findings. No engine types: everything is in the simulation's frame (x north, y up, z east).
 #include "World.hpp"
 #include "Mission.hpp"
+#include "Editor.hpp"
 
 #include <string>
 #include <vector>
@@ -32,7 +33,7 @@ struct PointerState {
     bool left = false, right = false, middle = false;
 };
 
-enum class Mode : uint8_t { Menu, Flying, Debrief };
+enum class Mode : uint8_t { Menu, Flying, Debrief, Editor };
 
 struct HudState {
     bool damagePanel = false, help = false, paused = false, labels = true, hidden = false;
@@ -60,11 +61,19 @@ struct Game {
     CameraState cam;
     HudState hs;
     Mode mode = Mode::Menu;
-    // The menu is three steps: 0 side (US Navy or Japanese Navy), 1 that side's aircraft, 2 the mission.
+    // The menu: 0 the top (a side, the custom scenarios, the editor), 1 that side's aircraft, 2 the map, 3 the mission;
+    // 4 the list of custom scenarios.
     int menuStep = 0;
+    int topSel = 0;                    // step 0: 0 US Navy, 1 Japanese Navy, 2 custom scenarios, 3 the scenario editor
     int side = 0;                      // 0 USN, 1 IJN
     int sel = 0;                       // mission on the menu
     int acSel = 0;                     // aircraft on the menu (a pac::Type; always one of the chosen side's)
+    int mapSel = int(pac::MapId::Guadalcanal);
+    std::vector<ScenarioEntry> customs; int customSel = 0;
+    Editor editor;
+    bool custom = false;               // flying a scenario (not a menu mission)
+    bool fromEditor = false;           // the flight was the editor's test: back to it afterwards
+    pac::Scenario flying;              // the scenario being flown (R flies it again)
     pac::MissionType current = pac::MissionType::DeckLaunch;
     pac::Type currentAc = pac::Type::F4U;
     uint64_t seed = 1;
@@ -83,5 +92,23 @@ inline std::vector<int> sideAircraft(int side) {
         if ((pac::aircraftDef(pac::Type(t)).nation == pac::Nation::USN ? 0 : 1) == side) v.push_back(t);
     return v;
 }
+
+// The menu's keys, as the front end reads them this frame.
+struct MenuKeys {
+    bool up = false, down = false;
+    bool next = false;     // Enter, Right, gamepad A
+    bool back = false;     // Esc, Left, Backspace, gamepad B
+    bool fly = false;      // Enter, gamepad A
+    bool flyAuto = false;  // A, gamepad Y
+    bool edit = false;     // E
+    bool newOne = false;   // N
+    bool quit = false;     // Esc (on the first step: leave the game)
+};
+enum class MenuAct : uint8_t { None, Quit, Fly, FlyAuto, PlayCustom, EditCustom, NewScenario };
+// Moves through the menu; returns what the front end must do (start g.sel on g.mapSel with g.acSel, play or edit
+// g.customs[g.customSel], or open the editor on a new scenario).
+MenuAct menuInput(Game& g, const MenuKeys& k);
+// The missions the menu offers for the current side and map, in order.
+bool missionOffered(const Game& g, int mission);
 
 }  // namespace fd

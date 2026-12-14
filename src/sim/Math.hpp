@@ -33,6 +33,14 @@ constexpr V3 mul(V3 a, V3 b) { return {a.x * b.x, a.y * b.y, a.z * b.z}; }
 inline float len(V3 v) { return std::sqrt(dot(v, v)); }
 inline V3 norm(V3 v) { float l = len(v); return l > 1e-9f ? v / l : V3{}; }
 inline V3 lerp(V3 a, V3 b, float t) { return a + (b - a) * t; }
+// Moves `pos` by `d`, carrying the rounding left over in `err` (compensated summation). Far from the origin a float
+// position cannot take a 240 Hz step exactly (at 75 km a ship's 5 cm step is rounded by a sixth): without this an
+// aircraft on a deck there creeps across it.
+inline void advance(V3& pos, V3& err, V3 d) {
+    const V3 y = d - err, t = pos + y;
+    err = (t - pos) - y;
+    pos = t;
+}
 inline float clampf(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
 inline float lerpf(float a, float b, float t) { return a + (b - a) * t; }
 inline float smooth01(float t) { t = clampf(t, 0, 1); return t * t * (3 - 2 * t); }
