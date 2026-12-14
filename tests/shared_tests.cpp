@@ -1,5 +1,7 @@
 // Native tests of the engine-free front-end code: the updater's helpers, the sound synth, the scenario editor.
 #include "Editor.hpp"
+#include "ReefSheet.hpp"
+#include "Maps.hpp"
 #include "GameState.hpp"
 #include "Synth.hpp"
 #include "UpdateKit.hpp"
@@ -129,6 +131,27 @@ static void editorTests() {
     std::filesystem::remove_all(dir);
 }
 
+// the reef sheet: finite, within the island, opacity in range, and not too heavy to draw
+static void reefTests() {
+    using namespace pac;
+    for (int mi = 0; mi < int(MapId::COUNT); ++mi) {
+        World w; std::vector<int> home;
+        buildMap(w, MapId(mi), home, false, 1);
+        size_t total = 0;
+        for (const Island& isl : w.islands) {
+            const std::vector<fd::ReefVert> v = fd::reefSheet(isl);
+            CHECK(v.size() % 3 == 0);
+            bool ok = true;
+            for (const fd::ReefVert& p : v)
+                ok = ok && std::isfinite(p.a) && p.a >= 0 && p.a <= 0.75f && std::fabs(p.x) <= isl.half + 1 && std::fabs(p.z) <= isl.half + 1;
+            CHECK(ok);
+            total += v.size();
+        }
+        std::printf("  reef sheet %d: %zu vertices\n", mi, total);
+        CHECK(total < 1500000);
+    }
+}
+
 int main() {
     // versions
     CHECK(compareVersions("1.2.10", "1.2.9") > 0);
@@ -203,6 +226,7 @@ int main() {
     }
 
     editorTests();
+    reefTests();
     std::printf(failures ? "%d failure(s)\n" : "all shared tests passed\n", failures);
     return failures ? 1 : 0;
 }

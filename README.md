@@ -85,6 +85,7 @@ Project-F4U/
     Editor.*                the scenario editor: chart, palette, properties panel, files; it draws into a list of
                             shapes, text and images that each front end plays back
     Menu.cpp                the menu's steps (side, aircraft, map, mission; custom scenarios; the editor)
+    ReefSheet.*             the pale water over reefs and shallows, with edges smoothed off the terrain grid
     Synth.*                 the sound scene: engines, rounds, bursts, hits, cockpit and deck noises placed around
                             the camera (propagation delay, doppler, air absorption), the cockpit and canopy buses
     SynthVoices.*           the voices: a radial engine with its propeller, and one-shot patches (gunshots by

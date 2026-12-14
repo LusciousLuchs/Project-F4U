@@ -3,6 +3,7 @@
 // multimeshes that fade out with distance, revetments, the trucks, tanks, gun pits and buildings as instances of
 // the Blender models, and the infantry as four multimeshes (Marines and Japanese soldiers, standing and prone).
 #include "Scene.hpp"
+#include "ReefSheet.hpp"
 
 #include <godot_cpp/classes/array_mesh.hpp>
 #include <godot_cpp/classes/geometry_instance3d.hpp>
@@ -277,27 +278,15 @@ IslandView Scene::makeIslandView(const Island& isl) {
     // ---- the reef flat and lagoon: pale water over the coral, a translucent sheet just above the sea ----
     {
         PackedVector3Array RP; PackedColorArray RK; PackedInt32Array RI;
-        std::vector<int> rid(size_t(n) * size_t(n), -1);
-        auto rv = [&](int ix, int iz) {
-            const int i = iz * n + ix;
-            if (rid[size_t(i)] >= 0) return rid[size_t(i)];
-            const float h = isl.h[size_t(i)];
-            RP.push_back(local(ix, iz, 0.06f));
-            const float a = h > 0 ? 0.0f : clampf(0.75f * (1.0f + h / 4.0f), 0, 0.75f);
-            RK.push_back(Color(0.42f, 0.78f, 0.74f, a));
-            rid[size_t(i)] = int(RP.size()) - 1;
-            return rid[size_t(i)];
-        };
-        for (int iz = 0; iz < n - 1; iz += 1)
-            for (int ix = 0; ix < n - 1; ix += 1) {
-                const float h00 = isl.h[size_t(iz * n + ix)], h11 = isl.h[size_t((iz + 1) * n + ix + 1)];
-                const float h10 = isl.h[size_t(iz * n + ix + 1)], h01 = isl.h[size_t((iz + 1) * n + ix)];
-                const float lo = std::min(std::min(h00, h10), std::min(h01, h11)), hi = std::max(std::max(h00, h10), std::max(h01, h11));
-                if (hi < -4.0f || lo > 0.0f) continue;
-                if (isl.hiddenQuad(ix, iz)) continue;
-                const int a = rv(ix, iz), b = rv(ix, iz + 1), c = rv(ix + 1, iz + 1), d = rv(ix + 1, iz);
-                RI.push_back(a); RI.push_back(d); RI.push_back(c);
-                RI.push_back(a); RI.push_back(c); RI.push_back(b);
+        const std::vector<fd::ReefVert> sheet = fd::reefSheet(isl);
+        RP.resize(int64_t(sheet.size())); RK.resize(int64_t(sheet.size())); RI.resize(int64_t(sheet.size()));
+        for (size_t k = 0; k < sheet.size(); k += 3)
+            for (size_t j = 0; j < 3; ++j) {
+                const fd::ReefVert& v = sheet[k + j];
+                const int64_t o = int64_t(k + j);
+                RP.set(o, G(V3{v.x, 0.06f, v.z}));
+                RK.set(o, Color(0.42f, 0.78f, 0.74f, v.a));
+                RI.set(o, int32_t(o));
             }
         if (!RI.is_empty()) {
             Array arr; arr.resize(Mesh::ARRAY_MAX);

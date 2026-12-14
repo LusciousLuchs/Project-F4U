@@ -1,6 +1,7 @@
 #include "Land.hpp"
 
 #include "Frame.hpp"
+#include "ReefSheet.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -264,21 +265,7 @@ IslandMesh Land::Impl::build(const Island& isl) {
     // ---- the reef flat and lagoon: pale water over the coral, a translucent sheet of water just above the sea ----
     {
         MeshBuilder b;
-        auto rv = [&](int ix, int iz) {
-            const float h = isl.h[size_t(iz * n + ix)];
-            const float a = h > 0 ? 0.0f : clampf(0.75f * (1.0f + h / 4.0f), 0, 0.75f);
-            b.vert(local(ix, iz, 0.06f), {0, 1, 0}, Color(0.36f, 0.80f, 0.76f, a));
-        };
-        for (int iz = 0; iz < n - 1; ++iz)
-            for (int ix = 0; ix < n - 1; ++ix) {
-                const float h00 = isl.h[size_t(iz * n + ix)], h11 = isl.h[size_t((iz + 1) * n + ix + 1)];
-                const float h10 = isl.h[size_t(iz * n + ix + 1)], h01 = isl.h[size_t((iz + 1) * n + ix)];
-                const float lo = std::min(std::min(h00, h10), std::min(h01, h11)), hi = std::max(std::max(h00, h10), std::max(h01, h11));
-                if (hi < -4.0f || lo > 0.0f) continue;
-                if (isl.hiddenQuad(ix, iz)) continue;
-                rv(ix, iz); rv(ix + 1, iz); rv(ix + 1, iz + 1);
-                rv(ix, iz); rv(ix + 1, iz + 1); rv(ix, iz + 1);
-            }
+        for (const fd::ReefVert& v : fd::reefSheet(isl)) b.vert(G(V3{v.x, 0.06f, v.z}), {0, 1, 0}, Color(0.36f, 0.80f, 0.76f, v.a));
         if (!b.empty()) out.reef = b.finish();
     }
 
